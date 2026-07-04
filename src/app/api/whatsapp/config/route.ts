@@ -7,6 +7,7 @@ import {
   verifyPhoneNumber,
 } from '@/lib/whatsapp/meta-api'
 import { encrypt, decrypt } from '@/lib/whatsapp/encryption'
+import { sanitizePhoneForMeta, isValidE164 } from '@/lib/whatsapp/phone-utils'
 
 /**
  * Resolve the caller's account_id from their profile. Inlined here
@@ -45,6 +46,150 @@ function supabaseAdmin() {
     )
   }
   return _adminClient
+}
+
+/**
+ * Save (insert or update) a YCloud WhatsApp configuration for the account.
+ *
+ * YCloud is a BSP alternative to the Meta Cloud API that supports
+ * coexistence. Unlike the Meta path there is no phone_number_id / PIN /
+ * WABA subscription dance — YCloud sends by E.164 number with an
+ * `X-API-Key`. We store:
+ *   - provider       = 'ycloud'
+ *   - ycloud_from     = the sender business number (E.164)
+ *   - phone_number_id = the same number (digits only) — reused to satisfy
+ *     the NOT NULL column and to key the cross-account uniqueness check,
+ *     so two accounts can't bind the same WhatsApp number.
+ *   - access_token    = encrypted YCloud API key
+ *   - webhook_secret  = encrypted YCloud webhook signing secret (optional)
+ *
+ * The API key is NOT verified against YCloud here (no lightweight identity
+ * endpoint wired yet); a dedicated "Test connection" can be added later.
+ */
+async function saveYCloudConfig(opts: {
+  supabase: Awaited<ReturnType<typeof createClient>>
+  accountId: string
+  userId: string
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  body: any
+}): Promise<NextResponse> {
+  const { supabase, accountId, userId, body } = opts
+
+  // The UI may send the API key as `api_key` or reuse `access_token`.
+  const apiKey: string | undefined = body.api_key ?? body.access_token
+  const fromRaw: string | undefined = body.ycloud_from ?? body.from
+  const webhookSecret: string | undefined = body.webhook_secret
+
+  if (!apiKey || !fromRaw) {
+    return NextResponse.json(
+      { error: 'YCloud API key and sender number (ycloud_from) are required.' },
+      { status: 400 },
+    )
+  }
+
+  const fromDigits = sanitizePhoneForMeta(fromRaw)
+  if (!isValidE164(fromDigits)) {
+    return NextResponse.json(
+      { error: `Sender number is not a valid phone: ${fromRaw}` },
+      { status: 400 },
+    )
+  }
+  const ycloudFrom = `+${fromDigits}`
+
+  // Same cross-account guard as the Meta path: one WhatsApp number maps to
+  // exactly one account, otherwise the webhook's per-number lookup breaks.
+  const { data: claimed, error: claimedError } = await supabaseAdmin()
+    .from('whatsapp_config')
+    .select('account_id')
+    .eq('phone_number_id', fromDigits)
+    .neq('account_id', accountId)
+    .maybeSingle()
+  if (claimedError) {
+    console.error('YCloud save: ownership check failed:', claimedError)
+    return NextResponse.json(
+      { error: 'Failed to validate configuration' },
+      { status: 500 },
+    )
+  }
+  if (claimed) {
+    return NextResponse.json(
+      {
+        error:
+          'This WhatsApp number is already linked to another account on this instance.',
+      },
+      { status: 409 },
+    )
+  }
+
+  let encryptedApiKey: string
+  let encryptedWebhookSecret: string | null
+  try {
+    encryptedApiKey = encrypt(apiKey)
+    encryptedWebhookSecret = webhookSecret ? encrypt(webhookSecret) : null
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Unknown encryption error'
+    console.error('YCloud save: encryption failed:', message)
+    return NextResponse.json(
+      {
+        error:
+          'Failed to encrypt credentials. Check that ENCRYPTION_KEY is a valid 64-character hex string.',
+      },
+      { status: 500 },
+    )
+  }
+
+  const row = {
+    provider: 'ycloud',
+    phone_number_id: fromDigits,
+    ycloud_from: ycloudFrom,
+    waba_id: null,
+    access_token: encryptedApiKey,
+    verify_token: null,
+    webhook_secret: encryptedWebhookSecret,
+    status: 'connected',
+    connected_at: new Date().toISOString(),
+    registered_at: new Date().toISOString(),
+    last_registration_error: null,
+    updated_at: new Date().toISOString(),
+  }
+
+  const { data: existing } = await supabase
+    .from('whatsapp_config')
+    .select('id')
+    .eq('account_id', accountId)
+    .maybeSingle()
+
+  if (existing) {
+    const { error } = await supabase
+      .from('whatsapp_config')
+      .update(row)
+      .eq('account_id', accountId)
+    if (error) {
+      console.error('YCloud save: update failed:', error)
+      return NextResponse.json(
+        { error: 'Failed to update configuration' },
+        { status: 500 },
+      )
+    }
+  } else {
+    const { error } = await supabase
+      .from('whatsapp_config')
+      .insert({ account_id: accountId, user_id: userId, ...row })
+    if (error) {
+      console.error('YCloud save: insert failed:', error)
+      return NextResponse.json(
+        { error: 'Failed to save configuration' },
+        { status: 500 },
+      )
+    }
+  }
+
+  return NextResponse.json({
+    success: true,
+    saved: true,
+    provider: 'ycloud',
+    ycloud_from: ycloudFrom,
+  })
 }
 
 /**
@@ -185,6 +330,21 @@ export async function POST(request: Request) {
     }
 
     const body = await request.json()
+
+    // YCloud path: a BSP that supports WhatsApp coexistence. It has no
+    // Meta phone_number_id / PIN / WABA registration flow, so we branch
+    // away from the entire Meta verification + /register sequence below
+    // and just validate + encrypt + store the YCloud credentials. The
+    // Meta path (default) is left completely unchanged.
+    if (body.provider === 'ycloud') {
+      return await saveYCloudConfig({
+        supabase,
+        accountId,
+        userId: user.id,
+        body,
+      })
+    }
+
     const { phone_number_id, waba_id, access_token, verify_token, pin } = body
 
     if (!access_token || !phone_number_id) {
