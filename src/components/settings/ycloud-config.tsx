@@ -50,7 +50,7 @@ export function YCloudConfig() {
 
   const webhookUrl =
     typeof window !== 'undefined'
-      ? `${window.location.origin}/api/whatsapp/webhook`
+      ? `${window.location.origin}/api/whatsapp/webhook/ycloud`
       : '';
 
   const fetchConfig = useCallback(

@@ -45,3 +45,57 @@ export function verifyMetaWebhookSignature(
   if (a.length !== b.length) return false
   return crypto.timingSafeEqual(a, b)
 }
+
+/** Reject a YCloud webhook whose timestamp is older than this many
+ *  seconds — bounds how long a captured request could be replayed. */
+const YCLOUD_SIGNATURE_TOLERANCE_SECONDS = 5 * 60
+
+/**
+ * Verify the HMAC-SHA256 signature YCloud attaches to webhook POSTs.
+ *
+ * YCloud signs with a PER-ACCOUNT secret (created when the webhook
+ * endpoint is registered in the YCloud console), sent in the
+ * `YCloud-Signature: t=<unix seconds>,s=<hex>` header. The signed
+ * string is `{timestamp}.{raw body}.` (note the trailing dot).
+ *
+ * Reference: https://docs.ycloud.com/reference/webhook-integration-guide
+ *
+ * Unlike the Meta verifier (one global app secret), the caller here
+ * must first read the untrusted body far enough to know which
+ * account's config — and therefore which secret — applies. That's
+ * safe: inspecting a field to pick a lookup key isn't "trusting" the
+ * payload. No side effect may run until this function returns true.
+ */
+export function verifyYCloudWebhookSignature(
+  rawBody: string,
+  signatureHeader: string | null,
+  secret: string | null | undefined,
+): boolean {
+  if (!secret) return false
+  if (!signatureHeader) return false
+
+  const parts = new Map<string, string>()
+  for (const segment of signatureHeader.split(',')) {
+    const eq = segment.indexOf('=')
+    if (eq < 0) continue
+    parts.set(segment.slice(0, eq).trim(), segment.slice(eq + 1).trim())
+  }
+  const timestamp = parts.get('t')
+  const signature = parts.get('s')
+  if (!timestamp || !signature) return false
+  if (!/^\d+$/.test(timestamp)) return false
+
+  const ageSeconds = Math.abs(Date.now() / 1000 - Number(timestamp))
+  if (ageSeconds > YCLOUD_SIGNATURE_TOLERANCE_SECONDS) return false
+
+  const signedPayload = `${timestamp}.${rawBody}.`
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(signedPayload)
+    .digest('hex')
+
+  const a = Buffer.from(signature)
+  const b = Buffer.from(expected)
+  if (a.length !== b.length) return false
+  return crypto.timingSafeEqual(a, b)
+}
