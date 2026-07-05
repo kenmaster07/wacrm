@@ -152,7 +152,7 @@ export function CustomFieldsPanel() {
   async function handleDelete(field: CustomField) {
     if (
       !window.confirm(
-        `Delete "${field.field_name}"? This also removes its stored value on every contact. This cannot be undone.`
+        `¿Eliminar "${field.field_name}"? También borra su valor guardado en cada contacto. Esto no se puede deshacer.`
       )
     ) {
       return;
@@ -164,10 +164,10 @@ export function CustomFieldsPanel() {
       .eq('id', field.id);
     setBusyId(null);
     if (error) {
-      toast.error('Could not delete field.');
+      toast.error('No se pudo eliminar el campo.');
       return;
     }
-    toast.success(`Deleted "${field.field_name}".`);
+    toast.success(`Eliminado "${field.field_name}".`);
     await fetchFields();
   }
 
@@ -184,7 +184,7 @@ export function CustomFieldsPanel() {
               void handleCreate();
             }
           }}
-          placeholder="New field name…"
+          placeholder="Nombre del nuevo campo…"
           className="bg-muted text-foreground"
         />
         <Button
@@ -197,7 +197,7 @@ export function CustomFieldsPanel() {
           ) : (
             <Plus className="size-4" />
           )}
-          Add
+          Añadir
         </Button>
       </div>
 
@@ -206,11 +206,11 @@ export function CustomFieldsPanel() {
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-8 text-sm text-muted-foreground">
             <Loader2 className="size-4 animate-spin" />
-            Loading…
+            Cargando…
           </div>
         ) : fields.length === 0 ? (
           <p className="py-8 text-center text-sm text-muted-foreground">
-            No custom fields yet.
+            Aún no hay campos personalizados.
           </p>
         ) : (
           <ul className="divide-y divide-border">
@@ -264,7 +264,7 @@ function FieldRow({
         onKeyDown={(e) => {
           if (e.key === 'Enter') e.currentTarget.blur();
         }}
-        aria-label={`Rename ${field.field_name}`}
+        aria-label={`Renombrar ${field.field_name}`}
         className="focus:border-primary h-8 border-transparent bg-transparent text-foreground hover:border-border"
       />
       <Button
@@ -272,7 +272,7 @@ function FieldRow({
         size="icon-sm"
         disabled={busy}
         onClick={() => onDelete(field)}
-        title="Delete field"
+        title="Eliminar campo"
         className="shrink-0 text-muted-foreground hover:text-red-400"
       >
         {busy ? (
