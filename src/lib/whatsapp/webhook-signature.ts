@@ -56,7 +56,8 @@ const YCLOUD_SIGNATURE_TOLERANCE_SECONDS = 5 * 60
  * YCloud signs with a PER-ACCOUNT secret (created when the webhook
  * endpoint is registered in the YCloud console), sent in the
  * `YCloud-Signature: t=<unix seconds>,s=<hex>` header. The signed
- * string is `{timestamp}.{raw body}.` (note the trailing dot).
+ * string is `{timestamp}.{raw body}` — verified byte-for-byte against a
+ * live YCloud delivery (the public docs' trailing-dot variant is wrong).
  *
  * Reference: https://docs.ycloud.com/reference/webhook-integration-guide
  *
@@ -88,7 +89,7 @@ export function verifyYCloudWebhookSignature(
   const ageSeconds = Math.abs(Date.now() / 1000 - Number(timestamp))
   if (ageSeconds > YCLOUD_SIGNATURE_TOLERANCE_SECONDS) return false
 
-  const signedPayload = `${timestamp}.${rawBody}.`
+  const signedPayload = `${timestamp}.${rawBody}`
   const expected = crypto
     .createHmac('sha256', secret)
     .update(signedPayload)

@@ -79,7 +79,7 @@ function ycloudHeader(
 ): string {
   const t = opts.timestamp ?? Math.floor(Date.now() / 1000);
   const secret = opts.secret ?? YCLOUD_SECRET;
-  const signedPayload = `${t}.${body}.`;
+  const signedPayload = `${t}.${body}`;
   const s = crypto.createHmac("sha256", secret).update(signedPayload).digest("hex");
   return `t=${t},s=${s}`;
 }
