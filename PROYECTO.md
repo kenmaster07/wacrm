@@ -23,6 +23,22 @@
 - [x] Antivirus duplicado (ESET) desinstalado; Windows Defender activo.
 - [x] Limpieza de disco (instaladores/duplicados) — liberados ~3 GB.
 - [x] Botón `Iniciar CRM.bat` en el Escritorio para arrancar el server.
+- [x] **Migración 031** — columnas `provider` / `ycloud_from` /
+      `webhook_secret` en `whatsapp_config` (aplicada).
+- [x] **YCloud + COEXISTENCIA FUNCIONANDO END-TO-END** (validado en vivo
+      2026-07-04 con número real `+59178674750` vía túnel ngrok):
+  - [x] Recibir mensajes de clientes → entran al CRM.
+  - [x] Echoes (mensajes desde el teléfono) → se reflejan en el CRM.
+  - [x] Responder desde el inbox del CRM → sale por YCloud (wamid real).
+  - [x] Verificación de firma YCloud corregida: se firma `{t}.{body}`
+        (la doc pública decía `{t}.{body}.` con punto de más — es falso).
+
+## 1.b Copia de seguridad (versión inglés)
+
+Antes de traducir el CRM al español se creó un respaldo del estado
+**en inglés**: carpeta física aparte + etiqueta git `english-baseline`
+(commit `fcee6a4`). El plan es traducir la copia de trabajo a español y
+dejar el respaldo en inglés intacto.
 
 ## 2. Cómo correr en local
 
@@ -134,14 +150,24 @@ Fuentes:
 
 ## 7. Roadmap / pendientes
 
+- [x] **Integrar YCloud** — adaptador, dispatcher, webhook (entrantes +
+      echoes), UI de config, y envío del inbox por YCloud. ✅ Validado en vivo.
+- [ ] **Enchufar IA/flujos/automatizaciones al dispatcher YCloud.** El
+      inbox ya envía por YCloud; falta que `engineSendText`/`engineSendMedia`
+      (en `src/lib/flows/meta-send.ts` y `src/lib/automations/meta-send.ts`)
+      también ramifiquen a YCloud — mismo patrón que se aplicó a
+      `send-message.ts`. Necesario para que el bot de IA y los flujos
+      respondan por YCloud. (Plantillas por YCloud tampoco están soportadas
+      aún — hoy lanzan un error claro.)
+- [ ] **Traducir el CRM a español** (la copia de trabajo; el respaldo
+      inglés queda intacto — ver §1.b).
 - [ ] **Seguridad:** rotar claves expuestas (Supabase, `ENCRYPTION_KEY`,
-      `META_APP_SECRET`, contraseña de la base de datos).
+      `META_APP_SECRET`, `webhook_secret` de YCloud, contraseña de la BD).
 - [ ] Crear primer usuario y explorar el panel.
 - [ ] Personalizar marca (colores, logo) por rubro.
 - [ ] Mejorar constructor visual de flujos (campañas de seguimiento).
-- [ ] Integrar **YCloud** (las 4 piezas de §5).
 - [ ] Configurar IA por rubro (persona + base de conocimiento).
-- [ ] Desplegar en VPS + probar coexistencia.
+- [ ] Desplegar en VPS + reemplazar la URL de ngrok por el dominio fijo.
 - [ ] (Modelo B) Facturación Hotmart + planes/límites + Embedded Signup.
 
 ---
