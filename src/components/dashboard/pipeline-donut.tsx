@@ -17,9 +17,9 @@ export function PipelineDonut({ data, loading, currency }: PipelineDonutProps) {
   return (
     <section className="flex h-full flex-col rounded-xl border border-border bg-card">
       <header className="border-b border-border px-5 py-4">
-        <h2 className="text-sm font-semibold text-foreground">Pipeline Value</h2>
+        <h2 className="text-sm font-semibold text-foreground">Valor del embudo</h2>
         <p className="mt-0.5 text-xs text-muted-foreground">
-          Open deals by stage
+          Negocios abiertos por etapa
         </p>
       </header>
 
@@ -29,8 +29,8 @@ export function PipelineDonut({ data, loading, currency }: PipelineDonutProps) {
         ) : data.stages.length === 0 ? (
           <EmptyState
             icon={GitBranch}
-            title="No open deals yet"
-            hint="Create deals in Pipelines to see stage breakdowns here."
+            title="Aún no hay negocios abiertos"
+            hint="Crea negocios en Embudos para ver el desglose por etapa aquí."
           />
         ) : (
           <>
