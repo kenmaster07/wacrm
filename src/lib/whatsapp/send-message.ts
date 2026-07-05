@@ -27,6 +27,10 @@ import {
   sendMediaMessage,
   type MediaKind,
 } from '@/lib/whatsapp/meta-api';
+import {
+  ycloudSendText,
+  ycloudSendMedia,
+} from '@/lib/whatsapp/ycloud-api';
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import {
@@ -301,7 +305,49 @@ export async function sendMessageToConversation(
     templateRow = data ?? null;
   }
 
+  // YCloud (coexistence) provider: a different backend than the Meta
+  // Cloud API. For YCloud rows the API key lives in `access_token`
+  // (already decrypted above) and the sender is the E.164 `ycloud_from`.
+  const isYCloud = config.provider === 'ycloud';
+  if (isYCloud && messageType === 'template') {
+    throw new SendMessageError(
+      'bad_request',
+      'El envío de plantillas por YCloud aún no está soportado. Usa un mensaje de texto o multimedia.',
+      400,
+    );
+  }
+  if (isYCloud && !config.ycloud_from) {
+    throw new SendMessageError(
+      'whatsapp_not_configured',
+      'YCloud está seleccionado pero falta el número remitente (ycloud_from).',
+      400,
+    );
+  }
+
   const attempt = async (phone: string): Promise<string> => {
+    if (isYCloud) {
+      if (isMediaKind) {
+        const result = await ycloudSendMedia({
+          apiKey: accessToken,
+          from: config.ycloud_from,
+          to: phone,
+          kind: messageType as MediaKind,
+          link: mediaUrl!,
+          caption: contentText || undefined,
+          filename: filename || undefined,
+          contextWamid: contextMessageId,
+        });
+        return result.messageId;
+      }
+      const result = await ycloudSendText({
+        apiKey: accessToken,
+        from: config.ycloud_from,
+        to: phone,
+        text: contentText!,
+        contextWamid: contextMessageId,
+      });
+      return result.messageId;
+    }
     if (messageType === 'template') {
       const result = await sendTemplateMessage({
         phoneNumberId: config.phone_number_id,
