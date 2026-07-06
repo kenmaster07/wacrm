@@ -37,7 +37,6 @@ import { RequireRole } from '@/components/auth/require-role';
 import { useAuth } from '@/hooks/use-auth';
 import {
   API_SCOPES,
-  SCOPE_DESCRIPTIONS,
   type ApiScope,
 } from '@/lib/api-keys/scopes';
 import { SettingsPanelHead } from './settings-panel-head';
@@ -68,6 +67,16 @@ function keyStatus(k: ApiKey): 'active' | 'revoked' | 'expired' {
   return 'active';
 }
 
+const SCOPE_DESCRIPTIONS_ES: Record<ApiScope, string> = {
+  'messages:send': 'Enviar mensajes de WhatsApp',
+  'messages:read': 'Leer mensajes y su estado de entrega',
+  'contacts:read': 'Listar y leer contactos',
+  'contacts:write': 'Crear y actualizar contactos',
+  'conversations:read': 'Listar y leer conversaciones',
+  'broadcasts:send': 'Lanzar campañas de difusión',
+  'webhooks:manage': 'Registrar y gestionar webhooks de eventos salientes',
+};
+
 export function ApiKeysSettings() {
   const { canEditSettings } = useAuth();
 
@@ -81,14 +90,14 @@ export function ApiKeysSettings() {
       const res = await fetch('/api/account/api-keys', { cache: 'no-store' });
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));
-        toast.error(payload.error || 'Failed to load API keys');
+        toast.error(payload.error || 'No se pudieron cargar las API keys');
         return;
       }
       const data = (await res.json()) as { keys: ApiKey[] };
       setKeys(data.keys);
     } catch (err) {
       console.error('[ApiKeysSettings] load error:', err);
-      toast.error('Could not reach the server');
+      toast.error('No se pudo conectar con el servidor');
     } finally {
       setLoading(false);
     }
@@ -106,10 +115,10 @@ export function ApiKeysSettings() {
       });
       if (!res.ok) {
         const payload = await res.json().catch(() => ({}));
-        toast.error(payload.error || 'Failed to revoke key');
+        toast.error(payload.error || 'No se pudo revocar la API key');
         return;
       }
-      toast.success(`Revoked "${key.name}"`);
+      toast.success(`"${key.name}" revocada`);
       // Reflect the revoke locally without a refetch.
       setKeys((prev) =>
         prev.map((k) =>
@@ -118,7 +127,7 @@ export function ApiKeysSettings() {
       );
     } catch (err) {
       console.error('[ApiKeysSettings] revoke error:', err);
-      toast.error('Could not reach the server');
+      toast.error('No se pudo conectar con el servidor');
     } finally {
       setRevoking(null);
     }
@@ -138,9 +147,9 @@ export function ApiKeysSettings() {
         title="API keys"
         description={
           <>
-            Keys authenticate the public REST API (
-            <code className="text-xs">/api/v1</code>) so you can build your own
-            automations. Send them as{' '}
+            Las API keys autentican la API REST pública (
+            <code className="text-xs">/api/v1</code>) para que puedas crear tus
+            propias automatizaciones. Envíalas como{' '}
             <code className="text-xs">Authorization: Bearer &lt;key&gt;</code>.
           </>
         }
@@ -148,7 +157,7 @@ export function ApiKeysSettings() {
           <RequireRole min="admin">
             <Button onClick={() => setCreateOpen(true)}>
               <Plus className="size-4" />
-              New API key
+              Nueva API key
             </Button>
           </RequireRole>
         }
@@ -159,16 +168,16 @@ export function ApiKeysSettings() {
           <CardContent className="flex flex-col items-center justify-center py-10 text-center">
             <KeyRound className="text-muted-foreground size-6" />
             <p className="text-muted-foreground mt-2 text-sm">
-              No API keys yet.
+              Aún no hay API keys.
             </p>
             {canEditSettings ? (
               <p className="text-muted-foreground mt-1 text-xs">
-                Click <span className="text-foreground">New API key</span> to
-                create one.
+                Haz clic en <span className="text-foreground">Nueva API key</span> para
+                crear una.
               </p>
             ) : (
               <p className="text-muted-foreground mt-1 text-xs">
-                Ask an admin to create one.
+                Pide a un admin que cree una.
               </p>
             )}
           </CardContent>
@@ -198,12 +207,12 @@ export function ApiKeysSettings() {
                         </span>
                         {status === 'revoked' && (
                           <Badge className="border-border bg-muted text-muted-foreground text-[10px] tracking-wide uppercase">
-                            Revoked
+                            Revocada
                           </Badge>
                         )}
                         {status === 'expired' && (
                           <Badge className="border-border bg-muted text-muted-foreground text-[10px] tracking-wide uppercase">
-                            Expired
+                            Caducada
                           </Badge>
                         )}
                       </div>
@@ -213,7 +222,7 @@ export function ApiKeysSettings() {
                       <div className="mt-1.5 flex flex-wrap gap-1">
                         {k.scopes.length === 0 ? (
                           <span className="text-muted-foreground text-xs">
-                            No scopes
+                            Sin scopes
                           </span>
                         ) : (
                           k.scopes.map((s) => (
@@ -227,13 +236,13 @@ export function ApiKeysSettings() {
                         )}
                       </div>
                       <p className="text-muted-foreground mt-1.5 text-xs">
-                        Created {fmtDate(k.created_at)}
+                        Creada el {fmtDate(k.created_at)}
                         {' · '}
                         {k.last_used_at
-                          ? `last used ${fmtDate(k.last_used_at)}`
-                          : 'never used'}
+                          ? `último uso ${fmtDate(k.last_used_at)}`
+                          : 'sin uso'}
                         {k.expires_at && status !== 'expired'
-                          ? ` · expires ${fmtDate(k.expires_at)}`
+                          ? ` · caduca el ${fmtDate(k.expires_at)}`
                           : ''}
                       </p>
                     </div>
@@ -252,7 +261,7 @@ export function ApiKeysSettings() {
                           ) : (
                             <Trash2 className="size-4" />
                           )}
-                          Revoke
+                          Revocar
                         </Button>
                       </RequireRole>
                     )}
@@ -308,7 +317,7 @@ function CreateKeyDialog({
   async function handleCreate() {
     const trimmed = name.trim();
     if (!trimmed) {
-      toast.error('Give the key a name');
+      toast.error('Dale un nombre a la API key');
       return;
     }
     setSubmitting(true);
@@ -320,14 +329,14 @@ function CreateKeyDialog({
       });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) {
-        toast.error(payload.error || 'Failed to create key');
+        toast.error(payload.error || 'No se pudo crear la API key');
         return;
       }
       setCreatedKey(payload.plaintext as string);
       onCreated();
     } catch (err) {
       console.error('[CreateKeyDialog] create error:', err);
-      toast.error('Could not reach the server');
+      toast.error('No se pudo conectar con el servidor');
     } finally {
       setSubmitting(false);
     }
@@ -337,9 +346,9 @@ function CreateKeyDialog({
     if (!createdKey) return;
     try {
       await navigator.clipboard.writeText(createdKey);
-      toast.success('API key copied');
+      toast.success('API key copiada');
     } catch {
-      toast.error('Copy failed — select and copy manually');
+      toast.error('No se pudo copiar; selecciónala y cópiala manualmente');
     }
   }
 
@@ -356,11 +365,11 @@ function CreateKeyDialog({
           <>
             <DialogHeader>
               <DialogTitle className="text-popover-foreground">
-                Copy your API key
+                Copia tu API key
               </DialogTitle>
               <DialogDescription className="text-muted-foreground">
-                This is the only time the full key is shown. Store it somewhere
-                safe — if you lose it, revoke it and create a new one.
+                Esta es la única vez que se muestra la API key completa.
+                Guárdala en un lugar seguro; si la pierdes, revócala y crea una nueva.
               </DialogDescription>
             </DialogHeader>
 
@@ -375,7 +384,7 @@ function CreateKeyDialog({
                 />
                 <Button type="button" variant="outline" onClick={copyKey}>
                   <Copy className="size-4" />
-                  Copy
+                  Copiar
                 </Button>
               </div>
             </div>
@@ -387,7 +396,7 @@ function CreateKeyDialog({
                   onOpenChange(false);
                 }}
               >
-                Done
+                Listo
               </Button>
             </DialogFooter>
           </>
@@ -395,24 +404,24 @@ function CreateKeyDialog({
           <>
             <DialogHeader>
               <DialogTitle className="text-popover-foreground">
-                New API key
+                Nueva API key
               </DialogTitle>
               <DialogDescription className="text-muted-foreground">
-                Name it after the integration that will use it, and grant only
-                the scopes it needs.
+                Usa el nombre de la integración que la usará y concede solo
+                los scopes que necesita.
               </DialogDescription>
             </DialogHeader>
 
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <Label htmlFor="api-key-name" className="text-muted-foreground">
-                  Name
+                  Nombre
                 </Label>
                 <Input
                   id="api-key-name"
                   value={name}
                   maxLength={80}
-                  placeholder="e.g. Zapier automation"
+                  placeholder="p. ej., Automatización de Zapier"
                   onChange={(e) => setName(e.target.value)}
                 />
               </div>
@@ -437,16 +446,16 @@ function CreateKeyDialog({
                           {scope}
                         </span>
                         <span className="text-muted-foreground block text-xs">
-                          {SCOPE_DESCRIPTIONS[scope]}
+                          {SCOPE_DESCRIPTIONS_ES[scope]}
                         </span>
                       </span>
                     </label>
                   ))}
                 </div>
                 <p className="text-muted-foreground text-xs">
-                  A key with no scopes can still call{' '}
-                  <code className="text-[11px]">GET /api/v1/me</code> to verify
-                  it works.
+                  Una API key sin scopes todavía puede llamar a{' '}
+                  <code className="text-[11px]">GET /api/v1/me</code> para verificar
+                  que funciona.
                 </p>
               </div>
             </div>
@@ -460,16 +469,16 @@ function CreateKeyDialog({
                 }}
                 className="border-border text-muted-foreground hover:bg-muted"
               >
-                Cancel
+                Cancelar
               </Button>
               <Button onClick={handleCreate} disabled={submitting}>
                 {submitting ? (
                   <>
                     <Loader2 className="size-4 animate-spin" />
-                    Creating…
+                    Creando…
                   </>
                 ) : (
-                  'Create key'
+                  'Crear API key'
                 )}
               </Button>
             </DialogFooter>
