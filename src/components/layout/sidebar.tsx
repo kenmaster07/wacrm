@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/hooks/use-auth";
 import { useTotalUnread } from "@/hooks/use-total-unread";
 import { useUnreadNotifications } from "@/hooks/use-unread-notifications";
+import { isFlowsV3Enabled } from "@/lib/flows-v3/feature-flag";
 import {
   Bell,
   Bot,
@@ -101,6 +102,14 @@ const navItems: NavItem[] = [
   { href: "/agents", label: "Agentes IA", icon: Bot },
 ];
 
+// Entrada del nuevo módulo Flujos v3 — solo visible con el feature flag
+// activo. Coexiste con "/flows" (viejo) hasta el cutover (F6).
+const flowsV3NavItem: NavItem = {
+  href: "/flows-v3",
+  label: "Flujos v3",
+  icon: Workflow,
+};
+
 const bottomNavItems = [
   { href: "/settings", label: "Ajustes", icon: Settings },
 ];
@@ -128,6 +137,9 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
     !profileLoading &&
     !!account?.name &&
     account.name !== profile?.full_name;
+
+  // Añade la entrada de Flujos v3 solo cuando el flag está activo.
+  const items = isFlowsV3Enabled() ? [...navItems, flowsV3NavItem] : navItems;
 
   // Close the drawer when route changes — users opened it to navigate,
   // so once they pick a destination the drawer should get out of the way.
@@ -205,10 +217,13 @@ export function Sidebar({ open = false, onClose }: SidebarProps) {
         {/* Main navigation */}
         <nav className="flex-1 overflow-y-auto px-3 py-4">
           <ul className="flex flex-col gap-1">
-            {navItems.map((item) => {
+            {items.map((item) => {
+              // Límite de segmento (`href + "/"`) para no marcar "/flows"
+              // como activo cuando la ruta es "/flows-v3", y viceversa.
               const isActive =
                 pathname === item.href ||
-                (item.href !== "/dashboard" && pathname.startsWith(item.href));
+                (item.href !== "/dashboard" &&
+                  pathname.startsWith(item.href + "/"));
 
               const showUnreadDot =
                 item.href === "/inbox" && totalUnread > 0 && !isActive;
