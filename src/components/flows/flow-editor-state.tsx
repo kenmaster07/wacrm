@@ -51,6 +51,10 @@ import {
 } from "@/lib/flows/validate";
 import { unlinkNodeReferences } from "@/lib/flows/edges";
 import type { FlowNodeRow, FlowRow } from "@/lib/flows/types";
+import {
+  DEFAULT_FALLBACK_POLICY,
+  type FlowFallbackPolicy,
+} from "@/lib/flows/types";
 import { NODE_META, slugify, type BuilderNode, type NodeType } from "./shared";
 
 // ============================================================
@@ -62,6 +66,7 @@ export interface BuilderState {
   description: string;
   trigger_type: "keyword" | "first_inbound_message" | "manual";
   trigger_config: Record<string, unknown>;
+  fallback_policy: FlowFallbackPolicy;
   entry_node_id: string | null;
   status: FlowRow["status"];
   nodes: BuilderNode[];
@@ -138,7 +143,11 @@ export function defaultConfigFor(type: NodeType): Record<string, unknown> {
     case "start":
       return { next_node_key: "" };
     case "send_message":
-      return { text: "", next_node_key: "" };
+      return {
+        text: "",
+        messages: [{ id: "text_1", type: "text", text: "" }],
+        next_node_key: "",
+      };
     case "send_buttons":
       return {
         text: "",
@@ -243,6 +252,10 @@ export function FlowEditorProvider({
     description: initialFlow.description ?? "",
     trigger_type: initialFlow.trigger_type,
     trigger_config: initialFlow.trigger_config as Record<string, unknown>,
+    fallback_policy: {
+      ...DEFAULT_FALLBACK_POLICY,
+      ...(initialFlow.fallback_policy ?? {}),
+    },
     entry_node_id: initialFlow.entry_node_id,
     status: initialFlow.status,
     nodes: initialNodes.map((n) => ({
@@ -338,6 +351,7 @@ export function FlowEditorProvider({
           description: state.description || null,
           trigger_type: state.trigger_type,
           trigger_config: state.trigger_config,
+          fallback_policy: state.fallback_policy,
           entry_node_id: state.entry_node_id,
           nodes: state.nodes,
         }),

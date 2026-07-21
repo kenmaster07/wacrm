@@ -30,19 +30,65 @@
 - Estrategia de `flows`: columnas v3 aditivas + `schema_version` (1=viejo, 3=v3) en la MISMA tabla `flows`;
   CHECKs de `trigger_type`/`status`/`event_type` AMPLIADOS (retrocompatible, no rompe el módulo viejo).
 
-### Migración 035 — estado de prueba (BLOQUEADO, no aplicada a producción)
-- Entorno sin Docker y sin `psql`/Postgres local → **no se puede correr `supabase start` ni ninguna prueba
-  aplicada real** en esta máquina. `supabase db push/diff/pull` requieren un proyecto vinculado o Docker local;
-  ninguno disponible.
-- Se hizo una **revisión estática exhaustiva** (trazado manual línea por línea contra el schema real de
-  `001…034`) — ver `docs/flows-v3/migration-review.md` para el detalle y `docs/flows-v3/rollback-procedure.md`
-  para el procedimiento de respaldo/reversión antes de aplicar.
-- **No se ha aplicado nada a producción ni a ningún otro entorno.** Sigue pendiente de: (a) que el usuario
-  habilite Docker o (b) provea un proyecto Supabase de staging, para ejecutar la prueba real con 2 `account_id`
-  distintos exigida en el plan de pruebas.
+### Migración 035 — ✅ APLICADA Y VALIDADA en staging (no en producción)
+- Proyecto de staging creado (`wacrm-flows-v3-staging`, ref `fzwwyggthzotzsdhnlsr`, misma organización/región
+  que producción) — ver `docs/flows-v3/staging-setup.md`.
+- Dos incidentes de compatibilidad encontrados y resueltos SIN modificar ninguna migración histórica —
+  ambos resueltos íntegramente desde `supabase/migrations/000_extensions_compat.sql` (migración nueva,
+  numerada antes de 001, cero cambios a 001-035):
+  1. `001` fallaba por `uuid_generate_v4()` (schema de extensiones distinto en proyectos Supabase nuevos)
+     → corregido con `ALTER DATABASE ... SET search_path` + `SET search_path` de sesión.
+  2. `030` fallaba por el tipo `vector`, DENTRO de una función `SECURITY DEFINER SET search_path = public`
+     (el ajuste de search_path externo no le alcanza, por diseño de Postgres) → corregido reubicando la
+     extensión `vector` a `public` con `ALTER EXTENSION vector SET SCHEMA public` (verificado
+     `extrelocatable=true` antes de mover nada; `uuid-ossp` se dejó intacta en `extensions`).
+- **Resultado: 36/36 migraciones (`000`-`035`) aplicadas en staging, sin ningún error.** Esquema verificado
+  completo (tablas, columnas, índices, FKs, los 3 CHECK constraints ampliados con la unión correcta de
+  valores, RLS, `is_account_member()`). `public.vector` confirmado existente y funcional.
+- **RLS + CRUD validados con 2 usuarios reales y 2 `account_id` distintos — 11/11 pruebas pasaron** (crear,
+  leer, actualizar `draft_graph` con nodos/conexiones, eliminar, como dueño; y bloqueo completo de lectura/
+  escritura/inserción cruzada entre cuentas). Detalle en `docs/flows-v3/staging-validation.md`. Datos de
+  prueba limpiados — staging queda en 0 filas.
+- Producción (`zidfyknhmexwedothunu`) no fue tocada en ningún momento de todo este proceso.
+- La implementación de `next-phase-plan.md` (el editor visual) **sigue sin iniciarse** — por instrucción
+  explícita, pendiente de aprobación separada.
+
+## Fase del EDITOR VISUAL (`next-phase-plan.md`) — ✅ implementada (sin comitear)
+Alcance de esta fase: el editor visual funcional con persistencia, undo/redo, autoguardado y validación en
+vivo para los 6 nodos base (Inicio, Contenido, Menú, Espera, Condición, Finalizar). Publicar/versionar, motor
+de ejecución, simulador e IA quedan fuera (F1-F5). Todo bajo el feature flag, sin tocar Flujos v1.
+
+Entregado:
+- **Rutas API** (`src/app/api/flows-v3/`): `POST`/`GET /api/flows-v3` (crear/listar), `GET`/`PUT
+  /api/flows-v3/[id]` (cargar/guardar `draft_graph`). Usan el cliente RLS (`requireRole`/`getCurrentAccount`),
+  solo `schema_version=3`, validación estructural del grafo en el PUT.
+- **Store** (`use-flow-editor-store.ts`, zustand): `revision` para anti-staleness, un solo paso de undo por
+  arrastre, dirty solo en cambios reales (no en selección/dimensiones), `pruneDanglingEdges`.
+- **Catálogo puro** (`node-catalog.ts`): meta/color/puertos tipados/resumen. **`validate.ts`**: validación en
+  vivo por nodo + alcanzabilidad. Ambos con tests.
+- **Canvas** (`flow-canvas.tsx`): React Flow + Background/Controls/MiniMap, renderer con puertos tipados
+  (menú = uno por opción con id estable; condición sí/no; espera respondió/timeout), viewport persistido solo
+  en movimiento del usuario.
+- **Librería** de nodos (menú agrupado), **inspector** por tipo (6 formularios), **panel de validación**,
+  **barra superior** (volver, nombre editable, estado, undo/redo, añadir nodo, indicador Guardando/Guardado/
+  Error, guardar manual), **autoguardado** con debounce serial + anti-stale + aviso `beforeunload`, atajos de
+  teclado (undo/redo/copy/paste/delete).
+- **Páginas**: `/flows-v3` (crear + listar) y `/flows-v3/[id]/edit` (editor).
+- **Tests**: `node-catalog.test.ts`, `validate.test.ts`, `use-flow-editor-store.test.ts` — **27/27 pasan**.
+
+Verificación: `npx tsc --noEmit` limpio · `eslint` de flows-v3 limpio · `next build` **exitoso** (rutas
+`/flows-v3` y `/flows-v3/[id]/edit` compiladas). **Nota**: la suite vitest completa tiene 7 fallos
+PRE-EXISTENTES en tests de v1 (`currency.test.ts`, `dashboard/date-utils.test.ts`, `flows/edges.test.ts`) —
+son colaterales de la traducción al español sin comitear de sesiones previas (los fuentes se tradujeron, los
+tests no se actualizaron); NO los causa esta fase (mis cambios son archivos nuevos que no tocan esos módulos)
+y NO se corrigen aquí (pertenecen al lote v1). Los 27 tests nuevos de flows-v3 pasan.
+
+Pendiente de validación end-to-end contra staging (crear un flujo real, editar, recargar) — el esquema ya está
+aplicado y probado en staging (RLS/CRUD 11/11). No comiteado — a la espera de aprobación.
 
 ## F1 — Núcleo + 4 nodos base + publicar/versionar
-⬜ (no iniciado)
+🟡 parcial — la representación en el editor de los nodos base está hecha (arriba); falta publicar/versionar
+(`flow_versions`, `POST .../publish`) y el motor de ejecución v3 (fases siguientes).
 
 ## F2 — Lógica y datos
 ⬜ (no iniciado)

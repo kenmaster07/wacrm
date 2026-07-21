@@ -19,6 +19,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Clock3,
   CircleAlert,
   Plus,
   Trash2,
@@ -29,6 +30,8 @@ import {
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
+import { Textarea } from '@/components/ui/textarea';
 import {
   Select,
   SelectContent,
@@ -39,6 +42,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -49,6 +53,7 @@ import { type ValidationIssue } from '@/lib/flows/validate';
 import {
   NODE_META,
   NodeIconChip,
+  getNodeMeta,
   groupNodeTypesByCategory,
   nodeColors,
   slugify,
@@ -265,9 +270,31 @@ function TriggerPanel({
   setState: React.Dispatch<React.SetStateAction<BuilderState>>;
   triggerIssues: ValidationIssue[];
 }) {
+  const followUp = getFollowUpConfig(state.trigger_config);
+  const fallback = state.fallback_policy;
+  const updateFallback = (patch: Partial<BuilderState['fallback_policy']>) =>
+    setState((s) => ({
+      ...s,
+      fallback_policy: { ...s.fallback_policy, ...patch },
+    }));
+  const updateFollowUp = (patch: Partial<FollowUpConfig>) =>
+    setState((s) => ({
+      ...s,
+      trigger_config: {
+        ...s.trigger_config,
+        follow_up: { ...getFollowUpConfig(s.trigger_config), ...patch },
+      },
+    }));
+
   return (
     <section className="border-border bg-card rounded-lg border p-4">
-      <h2 className="text-foreground mb-3 text-sm font-semibold">Disparador</h2>
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h2 className="text-foreground text-sm font-semibold">Disparador</h2>
+        <Badge variant="outline" className="gap-1">
+          <Clock3 className="h-3 w-3" />
+          Ventana 24h Meta
+        </Badge>
+      </div>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
         <div>
           <label className="text-muted-foreground mb-1 block text-xs">
@@ -321,6 +348,120 @@ function TriggerPanel({
           </div>
         )}
       </div>
+      <div className="border-border mt-4 grid gap-3 border-t pt-4 md:grid-cols-3">
+        <div>
+          <label className="text-muted-foreground mb-1 block text-xs">
+            Ventana sin respuesta
+          </label>
+          <div className="flex items-center gap-2">
+            <Input
+              type="number"
+              min={1}
+              max={24}
+              value={fallback.on_timeout_hours}
+              onChange={(event) =>
+                updateFallback({
+                  on_timeout_hours: clampNumber(event.target.value, 1, 24),
+                })
+              }
+              className="bg-muted"
+            />
+            <span className="text-muted-foreground text-xs">horas</span>
+          </div>
+        </div>
+        <div>
+          <label className="text-muted-foreground mb-1 block text-xs">
+            Reintentos si no entiende
+          </label>
+          <Input
+            type="number"
+            min={0}
+            max={5}
+            value={fallback.max_reprompts}
+            onChange={(event) =>
+              updateFallback({
+                max_reprompts: clampNumber(event.target.value, 0, 5),
+              })
+            }
+            className="bg-muted"
+          />
+        </div>
+        <div>
+          <label className="text-muted-foreground mb-1 block text-xs">
+            Al agotar reintentos
+          </label>
+          <Select
+            value={fallback.on_exhaust}
+            onValueChange={(value) =>
+              updateFallback({
+                on_exhaust: value as BuilderState['fallback_policy']['on_exhaust'],
+              })
+            }
+          >
+            <SelectTrigger className="bg-muted">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="handoff">Transferir a agente</SelectItem>
+              <SelectItem value="end">Terminar flujo</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div className="border-border mt-4 rounded-lg border bg-muted/25 p-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-xs font-medium text-foreground">
+              Seguimiento comercial dentro de 24h
+            </p>
+            <p className="text-muted-foreground mt-0.5 text-[11px]">
+              Guarda la estrategia de ofertas para la siguiente fase de scheduler.
+            </p>
+          </div>
+          <Switch
+            checked={followUp.enabled}
+            onCheckedChange={(checked) => updateFollowUp({ enabled: checked })}
+          />
+        </div>
+        {followUp.enabled && (
+          <div className="mt-3 grid gap-3 md:grid-cols-[120px_1fr]">
+            <div>
+              <label className="text-muted-foreground mb-1 block text-xs">
+                Esperar
+              </label>
+              <div className="flex items-center gap-2">
+                <Input
+                  type="number"
+                  min={1}
+                  max={23}
+                  value={followUp.delay_hours}
+                  onChange={(event) =>
+                    updateFollowUp({
+                      delay_hours: clampNumber(event.target.value, 1, 23),
+                    })
+                  }
+                  className="bg-card"
+                />
+                <span className="text-muted-foreground text-xs">h</span>
+              </div>
+            </div>
+            <div>
+              <label className="text-muted-foreground mb-1 block text-xs">
+                Oferta o nota de seguimiento
+              </label>
+              <Textarea
+                value={followUp.offer_note}
+                onChange={(event) =>
+                  updateFollowUp({ offer_note: event.target.value })
+                }
+                placeholder="Ej: si no compra, enviar bono de envio gratis antes de cerrar la ventana."
+                className="bg-card text-xs"
+                rows={2}
+              />
+            </div>
+          </div>
+        )}
+      </div>
       {triggerIssues.length > 0 && (
         <div className="mt-3 flex flex-col gap-1">
           {triggerIssues.map((i, ix) => (
@@ -330,6 +471,33 @@ function TriggerPanel({
       )}
     </section>
   );
+}
+
+interface FollowUpConfig {
+  enabled: boolean;
+  delay_hours: number;
+  offer_note: string;
+}
+
+function getFollowUpConfig(config: Record<string, unknown>): FollowUpConfig {
+  const raw =
+    typeof config.follow_up === 'object' && config.follow_up !== null
+      ? (config.follow_up as Record<string, unknown>)
+      : {};
+  return {
+    enabled: raw.enabled === true,
+    delay_hours:
+      typeof raw.delay_hours === 'number' && raw.delay_hours > 0
+        ? Math.min(23, Math.round(raw.delay_hours))
+        : 2,
+    offer_note: typeof raw.offer_note === 'string' ? raw.offer_note : '',
+  };
+}
+
+function clampNumber(value: string, min: number, max: number) {
+  const parsed = Number.parseInt(value, 10);
+  if (!Number.isFinite(parsed)) return min;
+  return Math.min(max, Math.max(min, parsed));
 }
 
 // ============================================================
@@ -390,7 +558,7 @@ function NodeCard({
   onRemove: () => void;
   onSetEntry: () => void;
 }) {
-  const meta = NODE_META[node.node_type];
+  const meta = getNodeMeta(node.node_type);
   const c = nodeColors(node.node_type);
   const hasError = issues.some((i) => i.severity === 'error');
   const preview = summarizeNode(node);
@@ -589,7 +757,7 @@ function AddNodeButton({ onAdd }: { onAdd: (type: NodeType) => void }) {
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="border-border bg-popover">
         {groupNodeTypesByCategory(types).map((group, i) => (
-          <div key={group.id}>
+          <DropdownMenuGroup key={group.id}>
             {i > 0 && <DropdownMenuSeparator />}
             <DropdownMenuLabel className="text-muted-foreground text-[11px] font-semibold tracking-wider uppercase">
               {group.label}
@@ -603,7 +771,7 @@ function AddNodeButton({ onAdd }: { onAdd: (type: NodeType) => void }) {
                 </DropdownMenuItem>
               );
             })}
-          </div>
+          </DropdownMenuGroup>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>

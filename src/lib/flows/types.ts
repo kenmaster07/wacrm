@@ -30,6 +30,33 @@ export interface StartNodeConfig {
 export interface SendMessageNodeConfig {
   /** Plain text sent to the customer; can interpolate {{vars.X}}. */
   text: string;
+  /**
+   * Optional v2 content sequence. When present, each text block is sent
+   * as an independent WhatsApp message in order. `text` remains as a
+   * compatibility fallback for existing flows and older templates.
+   */
+  messages?: Array<
+    | {
+        id: string;
+        type: "text";
+        text: string;
+      }
+    | {
+        id: string;
+        type: "image" | "video" | "audio" | "document";
+        media_url: string;
+        caption?: string;
+        filename?: string;
+      }
+  >;
+  /** Optional interactive buttons sent after the content sequence. */
+  button_text?: string;
+  footer_text?: string;
+  buttons?: Array<{
+    reply_id: string;
+    title: string;
+    next_node_key: string;
+  }>;
   /** Auto-advance target after the message lands at Meta. */
   next_node_key: string;
 }
@@ -82,7 +109,7 @@ export interface SendListNodeConfig {
  * meaningful behavioural difference.
  */
 export interface SendMediaNodeConfig {
-  media_type: "image" | "video" | "document";
+  media_type: "image" | "video" | "audio" | "document";
   /** Public URL Meta will fetch. Uploaded via the builder's file picker. */
   media_url: string;
   /** Optional caption shown under the media (Meta caps at 1024 chars). */

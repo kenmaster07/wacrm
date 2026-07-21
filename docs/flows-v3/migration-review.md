@@ -1,13 +1,33 @@
 # Migración 035_flows_v3.sql — Revisión de correctitud
 
-> **Aviso de alcance honesto**: este entorno de desarrollo NO tiene Docker ni un cliente Postgres local
-> (`psql`), y no hay un proyecto Supabase de staging configurado (`supabase/config.toml` no existe;
-> `supabase status` no devuelve una instancia local). Por lo tanto **no fue posible ejecutar la migración
-> de forma aplicada** — ni en local, ni contra un entorno aislado — dentro de esta sesión. Lo que sigue es
-> una revisión ESTÁTICA (trazado manual, línea por línea, contra el schema real verificado en las
-> migraciones `001`–`034` y contra `is_account_member()`), que reduce el riesgo pero **no sustituye** una
-> prueba aplicada real. Antes de aplicar en cualquier entorno compartido, correr la migración en un proyecto
-> Supabase de staging o con Docker local y verificar contra el checklist de `test-plan.md` §4 (F0).
+> **Actualización — ✅ ya se ejecutó de forma aplicada real, con éxito completo (36/36 migraciones).** Contra
+> el proyecto de staging `wacrm-flows-v3-staging` (ref `fzwwyggthzotzsdhnlsr`). Ver `docs/flows-v3/staging-setup.md`
+> §8-9 para el procedimiento completo, la corrección final de `000_extensions_compat.sql`, y los resultados
+> de verificación de esquema + RLS + CRUD. Los dos incidentes encontrados en el camino (`001` por
+> `uuid_generate_v4()`, `030` por el tipo `vector`) están **ambos resueltos** — ninguno estaba en `035`
+> misma, ambos eran de migraciones anteriores en la cadena, y ninguno requirió modificar ningún archivo de
+> migración histórico. El aviso original de abajo (sin Docker/psql) describe el estado ANTES de crear el
+> staging; se conserva por trazabilidad de la revisión estática que sí se hizo primero.
+>
+> **Hallazgo nuevo relevante para cualquier migración futura con `SECURITY DEFINER`**: `030_ai_knowledge.sql`
+> declara sus funciones RPC (`match_ai_knowledge_fts`, `match_ai_knowledge_semantic`) con
+> `SET search_path = public` en la propia definición de la función — práctica de seguridad correcta para
+> `SECURITY DEFINER` (previene search_path injection). Efecto colateral: esto hace que **ningún ajuste de
+> `search_path` externo (sesión, rol, ni `ALTER DATABASE`) pueda afectar la resolución de tipos/funciones
+> DENTRO del cuerpo de esas funciones** — solo `public` es visible ahí, siempre. Cualquier migración nueva
+> (incluida `035` y las de fases futuras de Flujos v3) que declare una función `SECURITY DEFINER` y necesite
+> un tipo/función de una extensión debe, o bien fijar su propio `search_path` para incluir `extensions`
+> explícitamente, o bien calificar la referencia (`extensions.nombre`) dentro del cuerpo — un `ALTER DATABASE`
+> genérico como el de `000_extensions_compat.sql` NO alcanza a cubrir este caso. `035_flows_v3.sql` no declara
+> ninguna función `SECURITY DEFINER` propia, así que no le afecta — se deja anotado para cuando se agreguen
+> funciones RPC del motor v3 en fases posteriores.
+
+> **Aviso de alcance original** (contexto histórico — ya superado, ver arriba): este entorno de desarrollo NO
+> tenía Docker ni un cliente Postgres local (`psql`), y no había un proyecto Supabase de staging configurado.
+> Por lo tanto no fue posible ejecutar la migración de forma aplicada dentro de esa sesión. Lo que sigue
+> (secciones originales, sin cambios) fue una revisión ESTÁTICA (trazado manual, línea por línea, contra el
+> schema real verificado en las migraciones `001`–`034` y contra `is_account_member()`), hecha antes de que
+> el staging existiera.
 
 ## 1. Verificación de referencias (todo objeto referenciado existe)
 | Referencia en 035 | Existe desde | Verificado |

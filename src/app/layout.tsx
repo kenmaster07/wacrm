@@ -102,7 +102,14 @@ export default function RootLayout({
           dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }}
         />
       </head>
-      <body className="min-h-full bg-background text-foreground font-sans">
+      <body
+        className="min-h-full bg-background text-foreground font-sans"
+        // Some browser extensions inject bookkeeping attributes into
+        // <body> before React hydrates (for example `bis_register`).
+        // That creates a dev-only hydration overlay even though the
+        // application markup is otherwise stable.
+        suppressHydrationWarning
+      >
         <ThemeProvider>
           {children}
           <ThemedToaster />

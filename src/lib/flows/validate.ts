@@ -212,17 +212,118 @@ function validateNode(
     }
 
     case "send_message": {
-      const cfg = node.config as { text?: string; next_node_key?: string };
-      if (!cfg.text?.trim()) {
+      const cfg = node.config as {
+        text?: string;
+        messages?: Array<{
+          type?: string;
+          text?: string;
+          media_url?: string;
+        }>;
+        button_text?: string;
+        buttons?: Array<{
+          reply_id?: string;
+          title?: string;
+          next_node_key?: string;
+        }>;
+        next_node_key?: string;
+      };
+      const hasContentMessage =
+        cfg.text?.trim() ||
+        cfg.messages?.some(
+          (message) =>
+            (message.type === "text" && Boolean(message.text?.trim())) ||
+            ((message.type === "image" ||
+              message.type === "video" ||
+              message.type === "audio" ||
+              message.type === "document") &&
+              Boolean(message.media_url?.trim())),
+        );
+      if (!hasContentMessage) {
         issues.push({
           severity: "error",
           scope: "node",
           node_key: node.node_key,
           field: "text",
-          message: "El nodo de enviar mensaje necesita un texto.",
+          message: "El nodo de contenido necesita al menos un bloque con contenido.",
         });
       }
-      if (!cfg.next_node_key) {
+      const btns = cfg.buttons ?? [];
+      if (btns.length > 0) {
+        if (!cfg.button_text?.trim()) {
+          issues.push({
+            severity: "error",
+            scope: "node",
+            node_key: node.node_key,
+            field: "button_text",
+            message: "Los botones del contenido necesitan un texto de pregunta.",
+          });
+        }
+        if (btns.length > INTERACTIVE_LIMITS.maxButtons) {
+          issues.push({
+            severity: "error",
+            scope: "node",
+            node_key: node.node_key,
+            field: "buttons",
+            message: `WhatsApp permite como máximo ${INTERACTIVE_LIMITS.maxButtons} botones por mensaje.`,
+          });
+        }
+        const seenIds = new Set<string>();
+        btns.forEach((button, index) => {
+          const field = `buttons.${index}`;
+          if (!button.reply_id?.trim()) {
+            issues.push({
+              severity: "error",
+              scope: "node",
+              node_key: node.node_key,
+              field: `${field}.reply_id`,
+              message: `El botón ${index + 1} necesita un id de respuesta.`,
+            });
+          } else if (seenIds.has(button.reply_id)) {
+            issues.push({
+              severity: "error",
+              scope: "node",
+              node_key: node.node_key,
+              field: `${field}.reply_id`,
+              message: `Id de respuesta de botón duplicado "${button.reply_id}".`,
+            });
+          }
+          if (button.reply_id) seenIds.add(button.reply_id);
+          if (!button.title?.trim()) {
+            issues.push({
+              severity: "error",
+              scope: "node",
+              node_key: node.node_key,
+              field: `${field}.title`,
+              message: `El botón ${index + 1} necesita un título.`,
+            });
+          } else if (button.title.length > INTERACTIVE_LIMITS.buttonTitleMaxLength) {
+            issues.push({
+              severity: "error",
+              scope: "node",
+              node_key: node.node_key,
+              field: `${field}.title`,
+              message: `El título del botón ${index + 1} supera los ${INTERACTIVE_LIMITS.buttonTitleMaxLength} caracteres.`,
+            });
+          }
+          if (!button.next_node_key) {
+            issues.push({
+              severity: "error",
+              scope: "node",
+              node_key: node.node_key,
+              field: `${field}.next_node_key`,
+              message: `El botón ${index + 1} debe apuntar a un nodo siguiente.`,
+            });
+          } else if (!knownKeys.has(button.next_node_key)) {
+            issues.push({
+              severity: "error",
+              scope: "node",
+              node_key: node.node_key,
+              field: `${field}.next_node_key`,
+              message: `El botón ${index + 1} apunta a un nodo inexistente "${button.next_node_key}".`,
+            });
+          }
+        });
+      } else if (!cfg.next_node_key) {
         issues.push({
           severity: "error",
           scope: "node",
@@ -244,21 +345,21 @@ function validateNode(
 
     case "send_media": {
       const cfg = node.config as {
-        media_type?: "image" | "video" | "document";
+        media_type?: "image" | "video" | "audio" | "document";
         media_url?: string;
         caption?: string;
         next_node_key?: string;
       };
       if (
         !cfg.media_type ||
-        !["image", "video", "document"].includes(cfg.media_type)
+        !["image", "video", "audio", "document"].includes(cfg.media_type)
       ) {
         issues.push({
           severity: "error",
           scope: "node",
           node_key: node.node_key,
           field: "media_type",
-          message: "El nodo de enviar multimedia necesita un tipo (imagen, video o documento).",
+          message: "El nodo de enviar multimedia necesita un tipo (imagen, video, audio o documento).",
         });
       }
       if (!cfg.media_url?.trim()) {
@@ -749,6 +850,18 @@ function outgoingEdges(node: NodeInput): string[] {
   switch (node.node_type) {
     case "start":
     case "send_message":
+      {
+        const cfg = node.config as {
+          next_node_key?: string;
+          buttons?: Array<{ next_node_key?: string }>;
+        };
+        if (cfg.buttons && cfg.buttons.length > 0) {
+          return cfg.buttons
+            .map((button) => button.next_node_key)
+            .filter((key): key is string => Boolean(key));
+        }
+        return cfg.next_node_key ? [cfg.next_node_key] : [];
+      }
     case "send_media":
     case "collect_input":
     case "set_tag": {

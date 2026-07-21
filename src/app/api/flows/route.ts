@@ -156,6 +156,7 @@ export async function POST(request: Request) {
       status: 'draft',
       trigger_type,
       trigger_config: body.trigger_config ?? {},
+      entry_node_id: 'start',
     })
     .select()
     .single()
@@ -164,6 +165,18 @@ export async function POST(request: Request) {
       { error: error?.message ?? 'insert failed' },
       { status: 500 },
     )
+  }
+  const { error: nodeErr } = await admin.from('flow_nodes').insert({
+    flow_id: data.id,
+    node_key: 'start',
+    node_type: 'start',
+    config: { next_node_key: '' },
+    position_x: 0,
+    position_y: 0,
+  })
+  if (nodeErr) {
+    await admin.from('flows').delete().eq('id', data.id)
+    return NextResponse.json({ error: nodeErr.message }, { status: 500 })
   }
   return NextResponse.json({ flow: data }, { status: 201 })
 }

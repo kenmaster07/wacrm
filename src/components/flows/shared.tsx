@@ -104,10 +104,10 @@ export const NODE_META: Record<
     category: 'flow',
   },
   send_message: {
-    label: 'Enviar mensaje',
+    label: 'Contenido',
     icon: MessageCircle,
     color: 'text-sky-400',
-    blurb: 'Envía un mensaje de texto de WhatsApp',
+    blurb: 'Envia una secuencia de mensajes de WhatsApp',
     category: 'messaging',
   },
   send_buttons: {
@@ -168,6 +168,24 @@ export const NODE_META: Record<
   },
 };
 
+export type NodeMeta = (typeof NODE_META)[NodeType];
+
+const UNKNOWN_NODE_META: NodeMeta = {
+  label: 'Nodo no compatible',
+  icon: Workflow,
+  color: 'text-muted-foreground',
+  blurb: 'Este tipo de nodo no esta disponible en el editor.',
+  category: 'flow',
+};
+
+export function getNodeMeta(type: string): NodeMeta {
+  return NODE_META[type as NodeType] ?? UNKNOWN_NODE_META;
+}
+
+export function isNodeType(type: string): type is NodeType {
+  return type in NODE_META;
+}
+
 /**
  * Bucket an ordered list of node types by category, preserving both
  * the category order (NODE_CATEGORIES) and the within-category order
@@ -220,8 +238,8 @@ export interface NodeColors {
   text: string;
 }
 
-export function nodeColors(type: NodeType): NodeColors {
-  const t = NODE_HUE[type];
+export function nodeColors(type: NodeType | string): NodeColors {
+  const t = NODE_HUE[type as NodeType] ?? NODE_HUE.end;
   const solid = `oklch(${t.l} ${t.c} ${t.h})`;
   return {
     solid,
@@ -250,14 +268,14 @@ export function NodeIconChip({
   iconSize = 14,
   className,
 }: {
-  type: NodeType;
+  type: NodeType | string;
   /** Chip side length in px. */
   size?: number;
   /** Glyph side length in px. */
   iconSize?: number;
   className?: string;
 }) {
-  const meta = NODE_META[type];
+  const meta = getNodeMeta(type);
   const c = nodeColors(type);
   const Icon = meta.icon;
   return (
@@ -312,8 +330,36 @@ export function summarizeNode(node: BuilderNode): string | null {
     case 'end':
       return null;
     case 'send_message': {
+      const messages = Array.isArray(cfg.messages)
+        ? (cfg.messages as Array<Record<string, unknown>>)
+        : [];
+      const buttons = Array.isArray(cfg.buttons)
+        ? (cfg.buttons as Array<Record<string, unknown>>)
+        : [];
+      const count = messages.filter(
+        (message) =>
+          (message.type === 'text' &&
+            typeof message.text === 'string' &&
+            message.text.trim().length > 0) ||
+          ((message.type === 'image' ||
+            message.type === 'video' ||
+            message.type === 'audio' ||
+            message.type === 'document') &&
+            typeof message.media_url === 'string' &&
+            message.media_url.trim().length > 0)
+      ).length;
+      const buttonCount = buttons.filter(
+        (button) =>
+          typeof button.title === 'string' && button.title.trim().length > 0
+      ).length;
+      const suffix =
+        buttonCount > 0
+          ? ` · ${buttonCount} boton${buttonCount === 1 ? '' : 'es'}`
+          : '';
+      if (count > 1) return `${count} mensajes en secuencia${suffix}`;
+      if (count === 1 && suffix) return `1 mensaje${suffix}`;
       const text = typeof cfg.text === 'string' ? cfg.text : '';
-      return text.length > 0 ? truncate(text) : null;
+      return text.length > 0 ? `${truncate(text)}${suffix}` : suffix.trim() || null;
     }
     case 'send_buttons': {
       const text = typeof cfg.text === 'string' ? cfg.text : '';
@@ -419,5 +465,7 @@ export function summarizeNode(node: BuilderNode): string | null {
       const note = typeof cfg.note === 'string' ? cfg.note : '';
       return note.length > 0 ? truncate(note) : null;
     }
+    default:
+      return null;
   }
 }

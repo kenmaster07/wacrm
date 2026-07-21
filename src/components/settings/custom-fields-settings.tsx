@@ -24,15 +24,15 @@ export function CustomFieldsSettings() {
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-foreground">
           <SlidersHorizontal className="size-4 text-primary" />
-          Custom fields
+          Campos personalizados
           <SettingsChip variant="admin" className="font-medium">
             <Shield />
             Admin
           </SettingsChip>
         </CardTitle>
         <CardDescription className="text-muted-foreground">
-          Extra contact fields (e.g. ZIP code, lead source). They appear on
-          every contact and in the “Update Contact Field” automation action.
+          Campos adicionales del contacto (ej. código postal, origen del lead).
+          Aparecen en cada contacto y en la acción de automatización &quot;Actualizar campo del contacto&quot;.
         </CardDescription>
       </CardHeader>
       <CardContent>

@@ -57,10 +57,26 @@ import {
   type OnNodeDrag,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { Plus, Trash2 } from 'lucide-react';
+import {
+  FileText,
+  Image as ImageIcon,
+  ListChecks,
+  Lock,
+  Maximize2,
+  MessageSquareText,
+  MousePointer2,
+  Music2,
+  Plus,
+  Save,
+  Search,
+  Trash2,
+  Unlock,
+  Video,
+} from 'lucide-react';
 
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import {
   Sheet,
   SheetContent,
@@ -78,6 +94,7 @@ import { autoLayout, shouldAutoLayout } from '@/lib/flows/layout';
 import {
   NODE_META,
   NodeIconChip,
+  getNodeMeta,
   groupNodeTypesByCategory,
   nodeColors,
   summarizeNode,
@@ -87,6 +104,7 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
   DropdownMenuLabel,
   DropdownMenuSeparator,
@@ -120,7 +138,7 @@ const NODE_HEIGHT = 90;
 // The true/false hues are derived from the start (emerald) and handoff
 // (rose) node colors so all branch/port colors stay single-sourced in
 // NODE_HUE — a palette tweak there can't leave these stale.
-function slotColor(nodeType: NodeType, slotId: string, fallback: string) {
+function slotColor(nodeType: NodeType | string, slotId: string, fallback: string) {
   if (nodeType === 'condition' && slotId === 'true') {
     return nodeColors('start').solid;
   }
@@ -130,9 +148,118 @@ function slotColor(nodeType: NodeType, slotId: string, fallback: string) {
   return fallback;
 }
 
+function contentStats(node: BuilderNode) {
+  if (node.node_type !== 'send_message') {
+    return null;
+  }
+
+  const messages = Array.isArray(node.config.messages)
+    ? (node.config.messages as Array<Record<string, unknown>>)
+    : [];
+  const buttons = Array.isArray(node.config.buttons)
+    ? (node.config.buttons as Array<Record<string, unknown>>)
+    : [];
+
+  const stats = messages.reduce<{
+    text: number;
+    media: number;
+    image: number;
+    video: number;
+    audio: number;
+    document: number;
+  }>(
+    (acc, message) => {
+      if (
+        message.type === 'text' &&
+        typeof message.text === 'string' &&
+        message.text.trim().length > 0
+      ) {
+        acc.text += 1;
+      }
+      if (
+        (message.type === 'image' ||
+          message.type === 'video' ||
+          message.type === 'audio' ||
+          message.type === 'document') &&
+        typeof message.media_url === 'string' &&
+        message.media_url.trim().length > 0
+      ) {
+        acc.media += 1;
+        if (message.type === 'image') acc.image += 1;
+        if (message.type === 'video') acc.video += 1;
+        if (message.type === 'audio') acc.audio += 1;
+        if (message.type === 'document') acc.document += 1;
+      }
+      return acc;
+    },
+    { text: 0, media: 0, image: 0, video: 0, audio: 0, document: 0 }
+  );
+
+  const buttonCount = buttons.filter(
+    (button) =>
+      (typeof button.title === 'string' && button.title.trim().length > 0) ||
+      (typeof button.reply_id === 'string' &&
+        button.reply_id.trim().length > 0)
+  ).length;
+
+  if (
+    stats.text === 0 &&
+    stats.media === 0 &&
+    stats.image === 0 &&
+    stats.video === 0 &&
+    stats.audio === 0 &&
+    stats.document === 0 &&
+    buttonCount === 0
+  ) {
+    return null;
+  }
+
+  return { ...stats, buttons: buttonCount };
+}
+
+function ContentStatsChips({ node }: { node: BuilderNode }) {
+  const stats = contentStats(node);
+  if (!stats) return null;
+
+  const chips = [
+    stats.text > 0
+      ? { key: 'text', label: String(stats.text), Icon: MessageSquareText }
+      : null,
+    stats.image > 0
+      ? { key: 'image', label: String(stats.image), Icon: ImageIcon }
+      : null,
+    stats.video > 0 ? { key: 'video', label: String(stats.video), Icon: Video } : null,
+    stats.audio > 0 ? { key: 'audio', label: String(stats.audio), Icon: Music2 } : null,
+    stats.document > 0
+      ? { key: 'document', label: String(stats.document), Icon: FileText }
+      : null,
+    stats.buttons > 0
+      ? { key: 'buttons', label: String(stats.buttons), Icon: ListChecks }
+      : null,
+  ].filter(Boolean) as Array<{
+    key: string;
+    label: string;
+    Icon: typeof MessageSquareText;
+  }>;
+
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5">
+      {chips.map(({ key, label, Icon }) => (
+        <span
+          key={key}
+          className="border-border bg-muted/35 text-muted-foreground inline-flex h-5 min-w-8 items-center justify-center gap-1 rounded border px-1.5 text-[10px]"
+        >
+          <Icon size={11} />
+          {label}
+        </span>
+      ))}
+    </div>
+  );
+}
+
 function FlowNodeCard({ data, selected }: NodeProps) {
   const { node, isEntry, isFlashed } = data as NodeData;
-  const meta = NODE_META[node.node_type];
+  const meta = getNodeMeta(node.node_type);
   const c = nodeColors(node.node_type);
   const summary = summarizeNode(node);
   const slots = outgoingSlots(node);
@@ -207,16 +334,36 @@ function FlowNodeCard({ data, selected }: NodeProps) {
         </div>
       )}
 
+      <ContentStatsChips node={node} />
+
       {isMultiSlot && (
         <div className="border-border mt-2.5 flex flex-col gap-1 border-t pt-2.5">
           {slots.map((slot) => (
             <div
               key={slot.id}
-              className="text-muted-foreground relative flex items-center justify-between gap-2 rounded px-1 py-0.5 text-[11px]"
+              className={cn(
+                'text-muted-foreground relative flex items-center justify-between gap-2 rounded px-1 py-0.5 text-[11px]',
+                slot.id.startsWith('button:') && 'bg-muted/35'
+              )}
             >
-              <span className="truncate" title={slot.label}>
-                {slot.label}
+              <span className="flex min-w-0 items-center gap-1.5">
+                {slot.id.startsWith('button:') && (
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{
+                      background: slotColor(node.node_type, slot.id, c.solid),
+                    }}
+                  />
+                )}
+                <span className="truncate" title={slot.label}>
+                  {slot.label}
+                </span>
               </span>
+              {slot.id.startsWith('button:') && (
+                <span className="text-muted-foreground/80 shrink-0 text-[9px] font-semibold tracking-wider uppercase">
+                  Boton
+                </span>
+              )}
               <Handle
                 type="source"
                 id={slot.id}
@@ -277,10 +424,14 @@ function FlowCanvasInner() {
     updateNodePositions,
     removeNode,
     flashKey,
+    dirty,
+    saving,
+    save,
   } = useFlowEditor();
   const reactFlow = useReactFlow();
   const builderNodes = state.nodes;
   const entryNodeId = state.entry_node_id;
+  const [interactive, setInteractive] = useState(true);
 
   // Side-panel state — which node's form is open. Canvas-only UI; the
   // list view's analogue is the per-card expanded set in
@@ -504,10 +655,14 @@ function FlowCanvasInner() {
     setState((s) => ({ ...s, entry_node_id: selectedNodeKey }));
   }, [selectedNodeKey, setState]);
 
+  const handleFitView = useCallback(() => {
+    void reactFlow.fitView({ padding: 0.22, maxZoom: 1, duration: 450 });
+  }, [reactFlow]);
+
   if (rfNodes.length === 0) {
     return (
       <div className="text-muted-foreground flex h-full flex-col items-center justify-center gap-3 text-sm">
-        <p>No nodes yet.</p>
+        <p>No hay nodos todavia.</p>
         <CanvasAddNodeButton />
       </div>
     );
@@ -526,15 +681,18 @@ function FlowCanvasInner() {
           onNodesChange={handleNodesChange}
           onNodeDragStop={handleNodeDragStop}
           onNodeClick={handleNodeClick}
+          onNodeDoubleClick={handleNodeClick}
           onConnect={handleConnect}
           onNodesDelete={handleNodesDelete}
           onEdgesDelete={handleEdgesDelete}
           // Default is "Backspace" only — accept both so Mac users
           // hitting Delete (Fn+Backspace) get the same behavior.
           deleteKeyCode={['Backspace', 'Delete']}
-          nodesConnectable={true}
-          edgesFocusable={true}
-          elementsSelectable={true}
+          nodesConnectable={interactive}
+          nodesDraggable={interactive}
+          edgesFocusable={interactive}
+          elementsSelectable={interactive}
+          panOnDrag={interactive}
           // Lower default min/max zoom than the lib's defaults; the
           // tiles already truncate their summary at a reasonable
           // size, so we don't need to zoom past 1.5x.
@@ -564,7 +722,14 @@ function FlowCanvasInner() {
             className="!border-border !bg-card !rounded-xl !border !shadow-[0_6px_20px_-8px_rgba(0,0,0,0.5)]"
           />
           <Panel position="top-left" className="!top-4 !left-4">
-            <CanvasAddNodeButton />
+            <CanvasToolbar
+              dirty={dirty}
+              saving={saving}
+              interactive={interactive}
+              onFitView={handleFitView}
+              onSave={() => void save()}
+              onToggleInteractive={() => setInteractive((value) => !value)}
+            />
           </Panel>
         </ReactFlow>
       </div>
@@ -615,7 +780,7 @@ function NodeEditSheet({
       </Sheet>
     );
   }
-  const meta = NODE_META[node.node_type];
+  const meta = getNodeMeta(node.node_type);
   const c = nodeColors(node.node_type);
   return (
     <Sheet open={open} onOpenChange={(v) => !v && onClose()}>
@@ -630,7 +795,7 @@ function NodeEditSheet({
               <span style={{ color: c.text }}>{meta.label}</span>
               {isEntry && (
                 <span className="rounded bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold tracking-wider text-emerald-300 uppercase">
-                  Entry
+                  Entrada
                 </span>
               )}
             </SheetTitle>
@@ -682,6 +847,102 @@ function NodeEditSheet({
 // center of the visible viewport rather than appending to a list.
 // ============================================================
 
+function CanvasToolbar({
+  dirty,
+  saving,
+  interactive,
+  onFitView,
+  onSave,
+  onToggleInteractive,
+}: {
+  dirty: boolean;
+  saving: boolean;
+  interactive: boolean;
+  onFitView: () => void;
+  onSave: () => void;
+  onToggleInteractive: () => void;
+}) {
+  return (
+    <div className="border-border bg-card/95 flex items-center gap-1 rounded-xl border p-1 shadow-[0_10px_28px_-14px_rgba(0,0,0,0.65)] backdrop-blur">
+      <CanvasAddNodeButton />
+      <ToolbarButton
+        title="Centrar vista"
+        ariaLabel="Centrar vista"
+        onClick={onFitView}
+        icon={<Maximize2 className="h-4 w-4" />}
+      />
+      <ToolbarButton
+        title={interactive ? 'Bloquear edicion' : 'Desbloquear edicion'}
+        ariaLabel={interactive ? 'Bloquear edicion' : 'Desbloquear edicion'}
+        onClick={onToggleInteractive}
+        icon={
+          interactive ? (
+            <Unlock className="h-4 w-4" />
+          ) : (
+            <Lock className="h-4 w-4" />
+          )
+        }
+      />
+      <ToolbarButton
+        title="Guardar flujo"
+        ariaLabel="Guardar flujo"
+        onClick={onSave}
+        disabled={saving}
+        icon={<Save className={cn('h-4 w-4', saving && 'animate-pulse')} />}
+      />
+      <span
+        className={cn(
+          'ml-1 hidden items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium sm:inline-flex',
+          dirty
+            ? 'bg-amber-500/10 text-amber-300'
+            : 'bg-emerald-500/10 text-emerald-300'
+        )}
+      >
+        <span
+          className={cn(
+            'h-1.5 w-1.5 rounded-full',
+            dirty ? 'bg-amber-400' : 'bg-emerald-400'
+          )}
+        />
+        {dirty ? 'Editado' : 'Guardado'}
+      </span>
+      {!interactive && (
+        <span className="text-muted-foreground ml-1 hidden items-center gap-1.5 rounded-md bg-muted px-2 py-1 text-[11px] font-medium md:inline-flex">
+          <MousePointer2 className="h-3 w-3" />
+          Solo lectura
+        </span>
+      )}
+    </div>
+  );
+}
+
+function ToolbarButton({
+  title,
+  ariaLabel,
+  onClick,
+  icon,
+  disabled,
+}: {
+  title: string;
+  ariaLabel: string;
+  onClick: () => void;
+  icon: React.ReactNode;
+  disabled?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={ariaLabel}
+      onClick={onClick}
+      disabled={disabled}
+      className="text-muted-foreground hover:bg-muted hover:text-foreground inline-flex h-9 w-9 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {icon}
+    </button>
+  );
+}
+
 const ADD_NODE_TYPES: NodeType[] = [
   'start',
   'send_buttons',
@@ -696,6 +957,130 @@ const ADD_NODE_TYPES: NodeType[] = [
 ];
 
 function CanvasAddNodeButton() {
+  const reactFlow = useReactFlow();
+  const { addNode, updateNodePosition } = useFlowEditor();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+
+  const handleAdd = (type: NodeType) => {
+    const key = addNode(type);
+    const root = document.querySelector('.react-flow') as HTMLElement | null;
+    if (!root) return;
+    const rect = root.getBoundingClientRect();
+    const center = reactFlow.screenToFlowPosition({
+      x: rect.left + rect.width / 2,
+      y: rect.top + rect.height / 2,
+    });
+    updateNodePosition(
+      key,
+      center.x - NODE_WIDTH / 2,
+      center.y - NODE_HEIGHT / 2
+    );
+    setOpen(false);
+    setQuery('');
+  };
+
+  const normalizedQuery = query.trim().toLowerCase();
+  const visibleTypes = normalizedQuery
+    ? ADD_NODE_TYPES.filter((type) => {
+        const meta = NODE_META[type];
+        return `${meta.label} ${meta.blurb}`
+          .toLowerCase()
+          .includes(normalizedQuery);
+      })
+    : ADD_NODE_TYPES;
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="bg-primary text-primary-foreground hover:bg-primary-hover inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-[13px] font-medium shadow-[0_6px_20px_-8px_rgba(0,0,0,0.5)] transition-colors"
+        aria-label="Añadir nodo"
+      >
+        <Plus className="h-4 w-4" />
+        Añadir nodo
+      </button>
+      <Sheet
+        open={open}
+        onOpenChange={(next) => {
+          setOpen(next);
+          if (!next) setQuery('');
+        }}
+      >
+        <SheetContent
+          side="left"
+          className="border-border bg-popover flex w-full flex-col gap-0 border-r p-0 sm:max-w-md"
+        >
+          <SheetHeader className="border-border border-b px-5 py-4">
+            <SheetTitle>Agregar nodo</SheetTitle>
+            <SheetDescription className="text-muted-foreground">
+              Elige una accion para colocarla en el centro del lienzo.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="border-border border-b px-5 py-3">
+            <div className="relative">
+              <Search className="text-muted-foreground pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Buscar nodo"
+                className="bg-muted pl-9"
+              />
+            </div>
+          </div>
+          <div className="flex-1 overflow-y-auto px-3 py-3">
+            {visibleTypes.length === 0 ? (
+              <p className="text-muted-foreground px-2 py-8 text-center text-sm">
+                No hay nodos para esa busqueda.
+              </p>
+            ) : (
+              groupNodeTypesByCategory(visibleTypes).map((group, i) => (
+                <div key={group.id} className="py-1">
+                  {i > 0 && <div className="border-border my-2 border-t" />}
+                  <div className="text-muted-foreground px-2 py-1.5 text-[11px] font-semibold tracking-wider uppercase">
+                    {group.label}
+                  </div>
+                  <div className="space-y-1">
+                    {group.types.map((type) => {
+                      const meta = NODE_META[type];
+                      return (
+                        <button
+                          key={type}
+                          type="button"
+                          onClick={() => handleAdd(type)}
+                          className="hover:bg-muted flex w-full items-start gap-3 rounded-lg px-2 py-2.5 text-left transition-colors"
+                        >
+                          <NodeIconChip
+                            type={type}
+                            size={34}
+                            iconSize={18}
+                            className="rounded-lg"
+                          />
+                          <span className="min-w-0">
+                            <span className="text-popover-foreground block text-sm font-semibold">
+                              {meta.label}
+                            </span>
+                            <span className="text-muted-foreground mt-0.5 block text-xs leading-relaxed">
+                              {meta.blurb}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </SheetContent>
+      </Sheet>
+    </>
+  );
+}
+
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+function LegacyCanvasAddNodeButton() {
   const reactFlow = useReactFlow();
   const { addNode, updateNodePosition } = useFlowEditor();
 
@@ -737,7 +1122,7 @@ function CanvasAddNodeButton() {
         className="border-border bg-popover w-[268px] p-1.5"
       >
         {groupNodeTypesByCategory(ADD_NODE_TYPES).map((group, i) => (
-          <div key={group.id}>
+          <DropdownMenuGroup key={group.id}>
             {i > 0 && <DropdownMenuSeparator />}
             <DropdownMenuLabel className="text-muted-foreground px-2 py-1.5 text-[11px] font-semibold tracking-wider uppercase">
               {group.label}
@@ -767,7 +1152,7 @@ function CanvasAddNodeButton() {
                 </DropdownMenuItem>
               );
             })}
-          </div>
+          </DropdownMenuGroup>
         ))}
       </DropdownMenuContent>
     </DropdownMenu>

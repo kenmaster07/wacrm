@@ -21,6 +21,37 @@ The marketing site and self-host docs live in a separate repo:
 ([wacrm.tech](https://wacrm.tech)). This repo is the product —
 clone or fork it to run your own CRM.
 
+## Avance de localizacion
+
+Se completo la localizacion al espanol de los componentes pendientes en
+`src/components/settings/`:
+
+- `template-manager.tsx`
+- `members-tab.tsx`
+- `api-keys-settings.tsx`
+- `invite-member-dialog.tsx`
+- `profile-form.tsx`
+- `tag-manager.tsx`
+- `settings-overview.tsx`
+
+Verificacion realizada:
+
+- `npx tsc --noEmit`
+- `npx eslint` sobre los 7 archivos traducidos
+- Busqueda final de patrones comunes en ingles en los 7 archivos
+
+Commits creados:
+
+- `c27d937` Translate template manager settings
+- `d5e2d2b` Translate members settings
+- `0c0a7f6` Translate API keys settings
+- `cf9a6c2` Translate invite member dialog
+- `27f1356` Translate profile settings
+- `209990a` Translate tag manager settings
+- `a433cf8` Translate settings overview
+
+Pendientes de esta lista: ninguno.
+
 ## What you get out of the box
 
 - **Shared inbox** on the official WhatsApp Business API — multiple

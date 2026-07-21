@@ -7,6 +7,10 @@ import { findExistingContact, isUniqueViolation } from '@/lib/contacts/dedupe'
 import { verifyMetaWebhookSignature } from '@/lib/whatsapp/webhook-signature'
 import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
+import { upsertCommerceDeal } from '@/lib/commerce/sales'
+import { loadAiConfig } from '@/lib/ai/config'
+import { analyzePaymentProofImage } from '@/lib/ai/payment-proof'
+import { transcribeAudio } from '@/lib/ai/audio-transcription'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
 import {
@@ -445,6 +449,139 @@ async function handleStatusUpdate(status: {
  * Runs on a best-effort basis — failures here must not break the
  * main inbound-message flow, so errors are swallowed with a log.
  */
+async function maybeAnalyzePaymentProof({
+  accountId,
+  userId,
+  contactId,
+  conversationId,
+  flowRunId,
+  message,
+  accessToken,
+}: {
+  accountId: string
+  userId: string
+  contactId: string
+  conversationId: string
+  flowRunId: string | null
+  message: WhatsAppMessage
+  accessToken: string
+}) {
+  const mediaId = message.type === 'image' ? message.image?.id : null
+  if (!mediaId) return
+
+  try {
+    const config = await loadAiConfig(supabaseAdmin(), accountId)
+    if (!config || config.provider !== 'openai') return
+
+    const mediaInfo = await getMediaUrl({ mediaId, accessToken })
+    const { buffer, contentType } = await downloadMedia({
+      downloadUrl: mediaInfo.url,
+      accessToken,
+    })
+    const result = await analyzePaymentProofImage({
+      config,
+      image: buffer,
+      mimeType: contentType || mediaInfo.mimeType,
+    })
+    if (!result?.isPaymentProof || result.confidence < 0.65) return
+
+    let flowId: string | null = null
+    if (flowRunId) {
+      const { data: run } = await supabaseAdmin()
+        .from('flow_runs')
+        .select('flow_id')
+        .eq('id', flowRunId)
+        .maybeSingle()
+      flowId = (run?.flow_id as string | undefined) ?? null
+    }
+
+    await supabaseAdmin().from('commerce_events').insert({
+      account_id: accountId,
+      contact_id: contactId,
+      conversation_id: conversationId,
+      flow_id: flowId,
+      flow_run_id: flowRunId,
+      event_type: 'payment_proof_received',
+      source: 'ai_vision',
+      confidence: result.confidence,
+      summary: result.summary,
+      payload: {
+        amount: result.amount,
+        currency: result.currency,
+        paid_at: result.paidAt,
+        reference: result.reference,
+        payer_name: result.payerName,
+        bank_name: result.bankName,
+        media_id: mediaId,
+        whatsapp_message_id: message.id,
+      },
+    })
+
+    await upsertCommerceDeal({
+      db: supabaseAdmin(),
+      accountId,
+      userId,
+      contactId,
+      conversationId,
+      title: 'Pago recibido por WhatsApp',
+      value: result.amount,
+      currency: result.currency,
+      notes: result.summary,
+      status: 'won',
+      tagName: 'Pago recibido',
+    })
+
+    if (flowRunId) {
+      await supabaseAdmin()
+        .from('flow_follow_up_jobs')
+        .update({ status: 'skipped', last_error: 'payment_proof_received' })
+        .eq('flow_run_id', flowRunId)
+        .eq('status', 'pending')
+    }
+  } catch (err) {
+    console.error(
+      '[payment-proof] analysis failed:',
+      err instanceof Error ? err.message : err,
+    )
+  }
+}
+
+async function maybeTranscribeAudio({
+  accountId,
+  message,
+  accessToken,
+}: {
+  accountId: string
+  message: WhatsAppMessage
+  accessToken: string
+}): Promise<string | null> {
+  const mediaId = message.type === 'audio' ? message.audio?.id : null
+  if (!mediaId) return null
+
+  try {
+    const config = await loadAiConfig(supabaseAdmin(), accountId)
+    if (!config || config.provider !== 'openai') return null
+
+    const mediaInfo = await getMediaUrl({ mediaId, accessToken })
+    const { buffer, contentType } = await downloadMedia({
+      downloadUrl: mediaInfo.url,
+      accessToken,
+    })
+    return await transcribeAudio({
+      config,
+      audio: buffer,
+      mimeType: contentType || mediaInfo.mimeType,
+      filename: `whatsapp-${mediaId}.ogg`,
+    })
+  } catch (err) {
+    console.error(
+      '[audio-transcription] failed:',
+      err instanceof Error ? err.message : err,
+    )
+    return null
+  }
+}
+
 async function flagBroadcastReplyIfAny(accountId: string, contactId: string) {
   try {
     // Most recent outbound broadcast in this account that hasn't
@@ -687,11 +824,27 @@ async function processMessage(
     return
   }
 
+  let effectiveContentText = contentText
+  if (message.type === 'audio') {
+    const transcript = await maybeTranscribeAudio({
+      accountId,
+      message,
+      accessToken,
+    })
+    if (transcript) {
+      effectiveContentText = transcript
+      await supabaseAdmin()
+        .from('messages')
+        .update({ content_text: transcript })
+        .eq('message_id', message.id)
+    }
+  }
+
   // Update conversation
   const { error: convError } = await supabaseAdmin()
     .from('conversations')
     .update({
-      last_message_text: contentText || `[${message.type}]`,
+      last_message_text: effectiveContentText || `[${message.type}]`,
       last_message_at: new Date().toISOString(),
       unread_count: (conversation.unread_count || 0) + 1,
       updated_at: new Date().toISOString(),
@@ -736,24 +889,34 @@ async function processMessage(
         ? {
             kind: 'interactive_reply',
             reply_id: interactiveReplyId,
-            reply_title: contentText ?? '',
+            reply_title: effectiveContentText ?? '',
             meta_message_id: message.id,
           }
         : {
             kind: 'text',
-            text: contentText ?? message.text?.body ?? '',
+            text: effectiveContentText ?? message.text?.body ?? '',
             meta_message_id: message.id,
           },
     isFirstInboundMessage,
   })
   const flowConsumed = flowResult.consumed
 
+  await maybeAnalyzePaymentProof({
+    accountId,
+    userId: configOwnerUserId,
+    contactId: contactRecord.id,
+    conversationId: conversation.id,
+    flowRunId: flowResult.flow_run_id ?? null,
+    message,
+    accessToken,
+  })
+
   // Fire any automations that react to this webhook event. All dispatches
   // run here (not earlier) so the contact, conversation, and inbound
   // message all exist before any step — including send_message — runs.
   // Fire-and-forget: a slow or failing automation must not block the
   // webhook's 200 OK response to Meta.
-  const inboundText = contentText ?? message.text?.body ?? ''
+  const inboundText = effectiveContentText ?? message.text?.body ?? ''
   const automationTriggers: (
     | 'new_contact_created'
     | 'first_inbound_message'

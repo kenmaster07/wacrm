@@ -40,6 +40,7 @@ import {
   engineSendText,
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
+import { upsertCommerceDeal } from "@/lib/commerce/sales";
 import {
   type CollectInputNodeConfig,
   type ConditionNodeConfig,
@@ -58,6 +59,18 @@ import {
   type KeywordTriggerConfig,
 } from "./types";
 
+interface FollowUpConfig {
+  enabled: boolean;
+  delay_hours: number;
+  offer_note: string;
+}
+
+interface SaleSignal {
+  matched: string;
+  confidence: number;
+  text: string;
+}
+
 // ============================================================
 // Pure helpers — extracted so engine.test.ts can exercise them
 // without a Supabase / Meta mock.
@@ -73,6 +86,11 @@ export function matchReplyId(
 ): string | null {
   if (node.node_type === "send_buttons") {
     const cfg = node.config as unknown as SendButtonsNodeConfig;
+    const hit = cfg.buttons?.find((b) => b.reply_id === reply_id);
+    return hit?.next_node_key ?? null;
+  }
+  if (node.node_type === "send_message") {
+    const cfg = node.config as unknown as SendMessageNodeConfig;
     const hit = cfg.buttons?.find((b) => b.reply_id === reply_id);
     return hit?.next_node_key ?? null;
   }
@@ -132,6 +150,56 @@ export function isSuspending(node_type: string): boolean {
 /** Nodes that end the run. */
 export function isTerminal(node_type: string): boolean {
   return node_type === "handoff" || node_type === "end";
+}
+
+export function detectSaleSignal(message: ParsedInbound): SaleSignal | null {
+  const text =
+    message.kind === "text" ? message.text : message.reply_title || message.reply_id;
+  const normalized = text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!normalized) return null;
+
+  const strongPatterns = [
+    /\b(ya )?(pague|pagado|realice el pago|hice el pago|transferi|deposit[eé])\b/,
+    /\b(comprobante|voucher|recibo|captura del pago)\b/,
+    /\b(confirmo|confirmado)\s+(mi\s+)?(pedido|compra|orden)\b/,
+    /\b(quiero comprar|lo compro|voy a comprar|deseo comprar)\b/,
+    /\b(me lo llevo|separo|reservamelo|reservar pedido)\b/,
+  ];
+  for (const pattern of strongPatterns) {
+    const hit = normalized.match(pattern);
+    if (hit?.[0]) return { matched: hit[0], confidence: 0.92, text };
+  }
+
+  const mediumPatterns = [
+    /\b(comprar|compra|pedido|ordenar)\b/,
+    /\b(pagar|pago|transferencia|deposito)\b/,
+  ];
+  for (const pattern of mediumPatterns) {
+    const hit = normalized.match(pattern);
+    if (hit?.[0]) return { matched: hit[0], confidence: 0.72, text };
+  }
+
+  return null;
+}
+
+function resolveFollowUpConfig(config: Record<string, unknown>): FollowUpConfig {
+  const raw =
+    typeof config.follow_up === "object" && config.follow_up !== null
+      ? (config.follow_up as Record<string, unknown>)
+      : {};
+  return {
+    enabled: raw.enabled === true,
+    delay_hours:
+      typeof raw.delay_hours === "number" && raw.delay_hours > 0
+        ? Math.min(23, Math.max(1, Math.round(raw.delay_hours)))
+        : 2,
+    offer_note: typeof raw.offer_note === "string" ? raw.offer_note.trim() : "",
+  };
 }
 
 /**
@@ -256,7 +324,8 @@ async function logEvent(
     | "handoff"
     | "timeout"
     | "error"
-    | "completed",
+    | "completed"
+    | "sale_detected",
   node_key: string | null,
   payload: Record<string, unknown> = {},
 ): Promise<void> {
@@ -537,6 +606,92 @@ async function endRun(
     .eq("id", runId);
 }
 
+async function scheduleFollowUpJob(
+  db: AdminClient,
+  flow: FlowRow,
+  run: FlowRunRow,
+): Promise<void> {
+  if (!run.contact_id || !run.conversation_id) return;
+  const followUp = resolveFollowUpConfig(
+    flow.trigger_config as Record<string, unknown>,
+  );
+  if (!followUp.enabled || !followUp.offer_note) return;
+
+  const startedAt = new Date(run.started_at);
+  const runAt = new Date(
+    startedAt.getTime() + followUp.delay_hours * 60 * 60 * 1000,
+  );
+  const windowExpiresAt = new Date(startedAt.getTime() + 24 * 60 * 60 * 1000);
+  if (runAt >= windowExpiresAt) return;
+
+  const { error } = await db.from("flow_follow_up_jobs").insert({
+    account_id: run.account_id,
+    flow_id: flow.id,
+    flow_run_id: run.id,
+    user_id: run.user_id,
+    contact_id: run.contact_id,
+    conversation_id: run.conversation_id,
+    run_at: runAt.toISOString(),
+    window_expires_at: windowExpiresAt.toISOString(),
+    message_text: followUp.offer_note,
+  });
+  if (error) {
+    const msg = error.message ?? "";
+    if (!msg.includes("duplicate key")) {
+      console.error("[flows] schedule follow-up error:", error.message);
+    }
+  }
+}
+
+async function recordSaleSignal(
+  db: AdminClient,
+  run: FlowRunRow,
+  message: ParsedInbound,
+  signal: SaleSignal,
+): Promise<void> {
+  await db.from("commerce_events").insert({
+    account_id: run.account_id,
+    contact_id: run.contact_id,
+    conversation_id: run.conversation_id,
+    flow_id: run.flow_id,
+    flow_run_id: run.id,
+    event_type: "sale_detected",
+    source: "flow_keyword",
+    confidence: signal.confidence,
+    summary: `Venta detectada: ${signal.matched}`,
+    payload: {
+      matched: signal.matched,
+      message_kind: message.kind,
+      meta_message_id: message.meta_message_id,
+      text_preview: signal.text.slice(0, 240),
+    },
+  });
+  await db
+    .from("flow_follow_up_jobs")
+    .update({
+      status: "skipped",
+      last_error: "sale_detected",
+    })
+    .eq("flow_run_id", run.id)
+    .eq("status", "pending");
+  await logEvent(db, run.id, "sale_detected", run.current_node_key, {
+    matched: signal.matched,
+    confidence: signal.confidence,
+    meta_message_id: message.meta_message_id,
+  });
+  await upsertCommerceDeal({
+    db,
+    accountId: run.account_id,
+    userId: run.user_id,
+    contactId: run.contact_id,
+    conversationId: run.conversation_id,
+    title: "Venta detectada por flujo",
+    notes: `Se detecto intencion de compra/pago: ${signal.matched}`,
+    status: signal.confidence >= 0.9 ? "won" : "open",
+    tagName: signal.confidence >= 0.9 ? "Venta" : "Interes de compra",
+  });
+}
+
 // ============================================================
 // The synchronous advance loop. Walks through auto-advance nodes
 // until it hits one that suspends (send_buttons/send_list) or
@@ -579,18 +734,92 @@ async function advanceFromNodeKey(
     }
     if (node.node_type === "send_message") {
       const cfg = node.config as unknown as SendMessageNodeConfig;
+      const contentBlocks =
+        cfg.messages?.filter((message) => {
+          if (message.type === "text") return Boolean(message.text.trim());
+          return Boolean(message.media_url.trim());
+        }) ?? (cfg.text.trim() ? [{ id: "text_1", type: "text" as const, text: cfg.text }] : []);
+      if (contentBlocks.length === 0) {
+        await logEvent(db, run.id, "error", node.node_key, {
+          reason: "send_text_empty_sequence",
+        });
+        await endRun(db, run.id, "failed", "send_text_empty_sequence");
+        return { outcome: "completed" };
+      }
       try {
-        const { whatsapp_message_id } = await engineSendText({
-          accountId: run.account_id,
-    userId: run.user_id,
-          conversationId: run.conversation_id!,
-          contactId: run.contact_id!,
-          text: interpolateVars(cfg.text, run.vars),
-        });
-        await logEvent(db, run.id, "message_sent", node.node_key, {
-          node_type: "send_message",
-          whatsapp_message_id,
-        });
+        for (const [index, block] of contentBlocks.entries()) {
+          const { whatsapp_message_id } =
+            block.type === "text"
+              ? await engineSendText({
+                  accountId: run.account_id,
+                  userId: run.user_id,
+                  conversationId: run.conversation_id!,
+                  contactId: run.contact_id!,
+                  text: interpolateVars(block.text, run.vars),
+                })
+              : await engineSendMedia({
+                  accountId: run.account_id,
+                  userId: run.user_id,
+                  conversationId: run.conversation_id!,
+                  contactId: run.contact_id!,
+                  kind: block.type,
+                  link: block.media_url,
+                  caption: block.caption
+                    ? interpolateVars(block.caption, run.vars)
+                    : undefined,
+                  filename: block.filename,
+                });
+          await logEvent(db, run.id, "message_sent", node.node_key, {
+            node_type: "send_message",
+            block_type: block.type,
+            sequence_index: index,
+            sequence_total: contentBlocks.length,
+            whatsapp_message_id,
+          });
+        }
+        if (cfg.buttons && cfg.buttons.length > 0) {
+          const { whatsapp_message_id } = await engineSendInteractiveButtons({
+            accountId: run.account_id,
+            userId: run.user_id,
+            conversationId: run.conversation_id!,
+            contactId: run.contact_id!,
+            bodyText: cfg.button_text || "Elige una opcion para continuar:",
+            footerText: cfg.footer_text,
+            buttons: cfg.buttons.map((button) => ({
+              id: button.reply_id,
+              title: button.title,
+            })),
+          });
+          await logEvent(db, run.id, "message_sent", node.node_key, {
+            node_type: "send_message",
+            block_type: "buttons",
+            whatsapp_message_id,
+          });
+          const { data: msg } = await db
+            .from("messages")
+            .select("id")
+            .eq("message_id", whatsapp_message_id)
+            .maybeSingle();
+          await db
+            .from("flow_runs")
+            .update({
+              last_prompt_message_id:
+                (msg as { id: string } | null)?.id ?? null,
+            })
+            .eq("id", run.id);
+          const advanced = await advanceCurrentNodeKey(
+            db,
+            run.id,
+            run.current_node_key,
+            node.node_key,
+          );
+          if (!advanced) {
+            await logEvent(db, run.id, "error", node.node_key, {
+              reason: "lost_race_during_advance",
+            });
+          }
+          return { outcome: "advanced" };
+        }
       } catch (err) {
         await logEvent(db, run.id, "error", node.node_key, {
           reason: "send_text_failed",
@@ -854,6 +1083,10 @@ export async function dispatchInboundToFlows(
           outcome: "duplicate_inbound_ignored",
         };
       }
+      const saleSignal = detectSaleSignal(input.message);
+      if (saleSignal) {
+        await recordSaleSignal(db, activeRun, input.message, saleSignal);
+      }
       // One SELECT for the whole flow's nodes — advance loop is now
       // in-memory. See loadAllNodes.
       const nodes = await loadAllNodes(db, activeRun.flow_id);
@@ -926,7 +1159,8 @@ async function handleReplyForActiveRun(
   let matched: string | null = null;
   if (
     message.kind === "interactive_reply" &&
-    (currentNode.node_type === "send_buttons" ||
+    (currentNode.node_type === "send_message" ||
+      currentNode.node_type === "send_buttons" ||
       currentNode.node_type === "send_list")
   ) {
     matched = matchReplyId(currentNode, message.reply_id);
@@ -1005,7 +1239,30 @@ async function handleReplyForActiveRun(
   }
   if (action.type === "reprompt") {
     // Re-send the same prompt. Same node, no current_node_key change.
-    if (currentNode.node_type === "send_buttons") {
+    if (currentNode.node_type === "send_message") {
+      const cfg = currentNode.config as unknown as SendMessageNodeConfig;
+      if (cfg.buttons && cfg.buttons.length > 0) {
+        try {
+          await engineSendInteractiveButtons({
+            accountId: run.account_id,
+            userId: run.user_id,
+            conversationId: run.conversation_id!,
+            contactId: run.contact_id!,
+            bodyText: cfg.button_text || "Elige una opcion para continuar:",
+            footerText: cfg.footer_text,
+            buttons: cfg.buttons.map((button) => ({
+              id: button.reply_id,
+              title: button.title,
+            })),
+          });
+        } catch (err) {
+          await logEvent(db, run.id, "error", currentNode.node_key, {
+            reason: "reprompt_buttons_failed",
+            detail: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    } else if (currentNode.node_type === "send_buttons") {
       await sendButtonsAndSuspend(db, run, currentNode);
     } else if (currentNode.node_type === "send_list") {
       await sendListAndSuspend(db, run, currentNode);
@@ -1091,6 +1348,7 @@ async function startNewRun(
     trigger_type: flow.trigger_type,
     meta_message_id: input.message.meta_message_id,
   });
+  await scheduleFollowUpJob(db, flow, run);
   // Bump the flow's execution counter — used by the builder UI to
   // surface "X runs since activation" on the flow card.
   //

@@ -26,9 +26,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  FolderOpen,
   Loader2,
   Paperclip,
   Plus,
+  Search,
   Trash2,
   Upload,
   X,
@@ -36,6 +38,13 @@ import {
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -46,7 +55,7 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { uploadAccountMedia, MEDIA_MAX_BYTES } from "@/lib/storage/upload-media";
-import { slugify, type BuilderNode } from "../shared";
+import { getNodeMeta, slugify, type BuilderNode } from "../shared";
 import { NextNodeRow, NodeKeySelect, TextRow } from "./fields";
 
 interface NodeConfigFormProps {
@@ -77,20 +86,12 @@ export function NodeConfigForm({
 
     case "send_message":
       return (
-        <>
-          <TextRow
-            label="Texto enviado al cliente"
-            value={(cfg as { text?: string }).text ?? ""}
-            onChange={(v) => onUpdateConfig({ text: v })}
-          />
-          <NextNodeRow
-            value={(cfg as { next_node_key?: string }).next_node_key ?? ""}
-            allNodes={allNodes}
-            currentKey={node.node_key}
-            onChange={(v) => onUpdateConfig({ next_node_key: v })}
-            label="Avanza a"
-          />
-        </>
+        <SendMessageSequenceForm
+          cfg={cfg as SendMessageSequenceCfg}
+          allNodes={allNodes}
+          currentKey={node.node_key}
+          onUpdateConfig={onUpdateConfig}
+        />
       );
 
     case "send_buttons":
@@ -206,6 +207,846 @@ export function NodeConfigForm({
         </p>
       );
   }
+
+  return <UnsupportedNodeConfig nodeType={String(node.node_type)} />;
+}
+
+function UnsupportedNodeConfig({ nodeType }: { nodeType: string }) {
+  const meta = getNodeMeta(nodeType);
+  return (
+    <div className="rounded-md border border-border bg-muted/40 p-3 text-xs text-muted-foreground">
+      <p className="font-medium text-foreground">{meta.label}</p>
+      <p className="mt-1">
+        El tipo <code className="rounded bg-muted px-1">{nodeType}</code> no
+        tiene un formulario de configuración disponible. Puedes eliminarlo o
+        guardar el flujo después de corregirlo.
+      </p>
+    </div>
+  );
+}
+
+// ============================================================
+// send_message sequence
+// ============================================================
+
+interface TextMessageBlock {
+  id: string;
+  type: "text";
+  text: string;
+}
+
+interface MediaMessageBlock {
+  id: string;
+  type: "image" | "video" | "audio" | "document";
+  media_url: string;
+  caption?: string;
+  filename?: string;
+}
+
+type ContentMessageBlock = TextMessageBlock | MediaMessageBlock;
+
+interface SendMessageSequenceCfg {
+  text?: string;
+  messages?: ContentMessageBlock[];
+  button_text?: string;
+  footer_text?: string;
+  buttons?: Array<{ reply_id: string; title: string; next_node_key: string }>;
+  next_node_key?: string;
+}
+
+function blocksFromConfig(cfg: SendMessageSequenceCfg): ContentMessageBlock[] {
+  if (Array.isArray(cfg.messages) && cfg.messages.length > 0) {
+    return cfg.messages.map((block, index): ContentMessageBlock => {
+      if (block.type === "text") {
+        return {
+          id: block.id || `text_${index + 1}`,
+          type: "text",
+          text: block.text ?? "",
+        };
+      }
+      return {
+        id: block.id || `${block.type}_${index + 1}`,
+        type: block.type,
+        media_url: block.media_url ?? "",
+        caption: block.caption ?? "",
+        filename: block.filename ?? "",
+      };
+    });
+  }
+  return [
+    {
+      id: "text_1",
+      type: "text",
+      text: cfg.text ?? "",
+    },
+  ];
+}
+
+function normalizeBlocks(blocks: ContentMessageBlock[]): ContentMessageBlock[] {
+  return blocks.map((block, index): ContentMessageBlock => {
+    if (block.type === "text") {
+      return {
+        id: block.id || `text_${index + 1}`,
+        type: "text",
+        text: block.text,
+      };
+    }
+    return {
+      id: block.id || `${block.type}_${index + 1}`,
+      type: block.type,
+      media_url: block.media_url,
+      caption: block.caption ?? "",
+      filename: block.filename ?? "",
+    };
+  });
+}
+
+function SendMessageSequenceForm({
+  cfg,
+  allNodes,
+  currentKey,
+  onUpdateConfig,
+}: {
+  cfg: SendMessageSequenceCfg;
+  allNodes: BuilderNode[];
+  currentKey: string;
+  onUpdateConfig: (patch: Record<string, unknown>) => void;
+}) {
+  const blocks = blocksFromConfig(cfg);
+  const buttons = cfg.buttons ?? [];
+
+  const commitBlocks = (nextBlocks: ContentMessageBlock[]) => {
+    const normalized = normalizeBlocks(nextBlocks);
+    onUpdateConfig({
+      messages: normalized,
+      text:
+        normalized.find(
+          (block): block is TextMessageBlock =>
+            block.type === "text" && block.text.trim().length > 0,
+        )?.text ?? "",
+    });
+  };
+
+  const updateBlock = (idx: number, text: string) => {
+    commitBlocks(
+      blocks.map((block, index) =>
+        index === idx && block.type === "text" ? { ...block, text } : block,
+      ),
+    );
+  };
+
+  const addBlock = () => {
+    let nextIndex = blocks.length + 1;
+    while (blocks.some((block) => block.id === `text_${nextIndex}`)) {
+      nextIndex += 1;
+    }
+    commitBlocks([
+      ...blocks,
+      {
+        id: `text_${nextIndex}`,
+        type: "text",
+        text: "",
+      },
+    ]);
+  };
+
+  const addMediaBlock = (type: MediaMessageBlock["type"]) => {
+    let nextIndex = blocks.length + 1;
+    while (blocks.some((block) => block.id === `${type}_${nextIndex}`)) {
+      nextIndex += 1;
+    }
+    commitBlocks([
+      ...blocks,
+      {
+        id: `${type}_${nextIndex}`,
+        type,
+        media_url: "",
+        caption: "",
+        filename: "",
+      },
+    ]);
+  };
+
+  const updateMediaBlock = (
+    idx: number,
+    patch: Partial<Omit<MediaMessageBlock, "id" | "type">>,
+  ) => {
+    commitBlocks(
+      blocks.map((block, index) =>
+        index === idx && block.type !== "text" ? { ...block, ...patch } : block,
+      ),
+    );
+  };
+
+  const removeBlock = (idx: number) => {
+    const next = blocks.filter((_, index) => index !== idx);
+    commitBlocks(
+      next.length > 0 ? next : [{ id: "text_1", type: "text", text: "" }],
+    );
+  };
+
+  const moveBlock = (idx: number, direction: -1 | 1) => {
+    const target = idx + direction;
+    if (target < 0 || target >= blocks.length) return;
+    const next = [...blocks];
+    [next[idx], next[target]] = [next[target], next[idx]];
+    commitBlocks(next);
+  };
+
+  return (
+    <>
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <label className="text-xs font-medium text-foreground">
+              Secuencia de mensajes
+            </label>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              Cada bloque se enviara como un mensaje de WhatsApp separado, en orden.
+            </p>
+          </div>
+          <div className="flex flex-wrap justify-end gap-1.5">
+            <Button variant="outline" size="sm" onClick={addBlock}>
+              <Plus className="h-3.5 w-3.5" />
+              Texto
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => addMediaBlock("image")}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Imagen
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => addMediaBlock("audio")}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Audio
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => addMediaBlock("video")}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Video
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => addMediaBlock("document")}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Documento
+            </Button>
+          </div>
+        </div>
+
+        {blocks.map((block, idx) => (
+          <div
+            key={block.id}
+            className="rounded-lg border border-border bg-muted/30 p-3"
+          >
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Mensaje {idx + 1}
+              </span>
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => moveBlock(idx, -1)}
+                  disabled={idx === 0}
+                  className="h-7 px-2"
+                >
+                  Arriba
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => moveBlock(idx, 1)}
+                  disabled={idx === blocks.length - 1}
+                  className="h-7 px-2"
+                >
+                  Abajo
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => removeBlock(idx)}
+                  className="h-7 px-2 text-red-400 hover:bg-red-500/10 hover:text-red-300"
+                  aria-label={`Eliminar mensaje ${idx + 1}`}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
+            {block.type === "text" ? (
+              <TextRow
+                label="Texto"
+                value={block.text}
+                onChange={(value) => updateBlock(idx, value)}
+                rows={3}
+              />
+            ) : (
+              <ContentMediaBlockEditor
+                block={block}
+                onUpdate={(patch) => updateMediaBlock(idx, patch)}
+              />
+            )}
+          </div>
+        ))}
+      </div>
+
+      <WhatsAppTextPreview blocks={blocks} />
+
+      <ContentButtonsEditor
+        cfg={cfg}
+        allNodes={allNodes}
+        currentKey={currentKey}
+        onUpdateConfig={onUpdateConfig}
+      />
+
+      {buttons.length === 0 && (
+        <NextNodeRow
+          value={cfg.next_node_key ?? ""}
+          allNodes={allNodes}
+          currentKey={currentKey}
+          onChange={(v) => onUpdateConfig({ next_node_key: v })}
+          label="Avanza a"
+        />
+      )}
+    </>
+  );
+}
+
+function ContentButtonsEditor({
+  cfg,
+  allNodes,
+  currentKey,
+  onUpdateConfig,
+}: {
+  cfg: SendMessageSequenceCfg;
+  allNodes: BuilderNode[];
+  currentKey: string;
+  onUpdateConfig: (patch: Record<string, unknown>) => void;
+}) {
+  const buttons = cfg.buttons ?? [];
+  const updateButton = (
+    idx: number,
+    patch: Partial<NonNullable<SendMessageSequenceCfg["buttons"]>[number]>,
+  ) => {
+    onUpdateConfig({
+      buttons: buttons.map((button, index) =>
+        index === idx ? { ...button, ...patch } : button,
+      ),
+      next_node_key: "",
+    });
+  };
+  const addButton = () => {
+    onUpdateConfig({
+      button_text:
+        cfg.button_text ||
+        "Elige una opcion para continuar:",
+      buttons: [
+        ...buttons,
+        {
+          reply_id: `btn_${buttons.length + 1}`,
+          title: "Opcion",
+          next_node_key: "",
+        },
+      ],
+      next_node_key: "",
+    });
+  };
+  const removeButton = (idx: number) => {
+    const next = buttons.filter((_, index) => index !== idx);
+    onUpdateConfig({
+      buttons: next,
+      ...(next.length === 0 ? { button_text: "", footer_text: "" } : {}),
+    });
+  };
+
+  return (
+    <div className="rounded-xl border border-border bg-muted/20 p-3">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <div>
+          <label className="text-xs font-medium text-foreground">
+            Botones al final
+          </label>
+          <p className="mt-0.5 text-[11px] text-muted-foreground">
+            Opcional. Si agregas botones, cada uno define la siguiente ruta.
+          </p>
+        </div>
+        {buttons.length < 3 && (
+          <Button variant="outline" size="sm" onClick={addButton}>
+            <Plus className="h-3.5 w-3.5" />
+            Boton
+          </Button>
+        )}
+      </div>
+
+      {buttons.length > 0 && (
+        <div className="space-y-3">
+          <TextRow
+            label="Texto del mensaje con botones"
+            value={cfg.button_text ?? ""}
+            onChange={(value) => onUpdateConfig({ button_text: value })}
+            rows={2}
+          />
+          <TextRow
+            label="Pie opcional"
+            value={cfg.footer_text ?? ""}
+            onChange={(value) => onUpdateConfig({ footer_text: value })}
+          />
+          {buttons.map((button, idx) => (
+            <div
+              key={`${button.reply_id}-${idx}`}
+              className="grid grid-cols-1 gap-2 rounded-md border border-border bg-card p-3 md:grid-cols-[1fr_1fr_auto]"
+            >
+              <Input
+                value={button.title}
+                onChange={(event) =>
+                  updateButton(idx, {
+                    title: event.target.value,
+                    reply_id: slugify(event.target.value, `btn_${idx + 1}`),
+                  })
+                }
+                placeholder="Texto del boton"
+                className="bg-muted"
+                maxLength={20}
+              />
+              <NodeKeySelect
+                value={button.next_node_key || null}
+                nodes={allNodes}
+                excludeKey={currentKey}
+                onChange={(value) =>
+                  updateButton(idx, { next_node_key: value ?? "" })
+                }
+                placeholder="Ruta..."
+              />
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => removeButton(idx)}
+                className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
+                aria-label={`Eliminar boton ${idx + 1}`}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ContentMediaBlockEditor({
+  block,
+  onUpdate,
+}: {
+  block: MediaMessageBlock;
+  onUpdate: (patch: Partial<Omit<MediaMessageBlock, "id" | "type">>) => void;
+}) {
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const accept = MEDIA_ACCEPT[block.type];
+  const kindLabel = {
+    image: "de imagen",
+    video: "de video",
+    audio: "de audio",
+    document: "documento",
+  }[block.type];
+
+  const handleFile = useCallback(
+    async (file: File) => {
+      if (file.size > MEDIA_MAX_BYTES) {
+        toast.error(
+          `El archivo pesa ${(file.size / 1024 / 1024).toFixed(1)} MB; el limite es 16 MB.`,
+        );
+        return;
+      }
+      setUploading(true);
+      try {
+        const { publicUrl, path } = await uploadAccountMedia(
+          FLOW_MEDIA_BUCKET,
+          file,
+        );
+        onUpdate({
+          media_url: publicUrl,
+          filename: file.name,
+        });
+        await registerFlowMediaAsset({
+          publicUrl,
+          path,
+          mediaType: block.type,
+          filename: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
+        });
+        toast.success("Archivo subido.");
+      } catch (err) {
+        toast.error(
+          err instanceof Error ? err.message : "No se pudo subir el archivo.",
+        );
+      } finally {
+        setUploading(false);
+      }
+    },
+    [block.type, onUpdate],
+  );
+
+  return (
+    <div className="space-y-3">
+      <div>
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <label className="block text-xs text-muted-foreground">
+            Archivo {kindLabel}
+          </label>
+          <MediaLibraryDialog
+            mediaType={block.type}
+            onSelect={(asset) =>
+              onUpdate({
+                media_url: asset.public_url,
+                filename: asset.filename,
+              })
+            }
+          />
+        </div>
+        {block.media_url ? (
+          <div className="flex items-center gap-2 rounded-md border border-border bg-muted px-3 py-2 text-xs">
+            <Paperclip className="h-3.5 w-3.5 shrink-0 text-cyan-400" />
+            <a
+              href={block.media_url}
+              target="_blank"
+              rel="noreferrer"
+              className="min-w-0 flex-1 truncate text-foreground hover:underline"
+            >
+              {block.filename || block.media_url.split("/").pop()}
+            </a>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => onUpdate({ media_url: "", filename: "" })}
+              className="h-7 px-2 text-muted-foreground hover:text-foreground"
+            >
+              <X className="h-3.5 w-3.5" />
+            </Button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+            className="flex w-full items-center justify-center gap-2 rounded-md border border-dashed border-border bg-card px-3 py-4 text-xs text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {uploading ? (
+              <>
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Subiendo...
+              </>
+            ) : (
+              <>
+                <Upload className="h-3.5 w-3.5" />
+                Subir archivo
+              </>
+            )}
+          </button>
+        )}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept={accept}
+          className="hidden"
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void handleFile(file);
+            event.target.value = "";
+          }}
+        />
+      </div>
+
+      {(block.type === "image" || block.type === "video") && (
+        <TextRow
+          label="Caption opcional"
+          value={block.caption ?? ""}
+          onChange={(value) => onUpdate({ caption: value })}
+          rows={2}
+        />
+      )}
+
+      {block.type === "document" && (
+        <div>
+          <label className="mb-1 block text-xs text-muted-foreground">
+            Nombre mostrado al cliente
+          </label>
+          <Input
+            value={block.filename ?? ""}
+            onChange={(event) => onUpdate({ filename: event.target.value })}
+            placeholder="catalogo.pdf"
+            className="bg-muted text-xs"
+          />
+        </div>
+      )}
+    </div>
+  );
+}
+
+interface MediaAsset {
+  id: string;
+  bucket: string;
+  storage_path: string | null;
+  public_url: string;
+  media_type: MediaMessageBlock["type"];
+  filename: string;
+  mime_type: string | null;
+  size_bytes: number | null;
+  created_at: string;
+}
+
+async function registerFlowMediaAsset({
+  publicUrl,
+  path,
+  mediaType,
+  filename,
+  mimeType,
+  sizeBytes,
+}: {
+  publicUrl: string;
+  path: string;
+  mediaType: MediaMessageBlock["type"];
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+}) {
+  const res = await fetch("/api/media-assets", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      bucket: FLOW_MEDIA_BUCKET,
+      storage_path: path,
+      public_url: publicUrl,
+      media_type: mediaType,
+      filename,
+      mime_type: mimeType,
+      size_bytes: sizeBytes,
+      source: "flow_builder",
+    }),
+  });
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error || "No se pudo guardar en la biblioteca.");
+  }
+}
+
+function MediaLibraryDialog({
+  mediaType,
+  onSelect,
+}: {
+  mediaType: MediaMessageBlock["type"];
+  onSelect: (asset: MediaAsset) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [assets, setAssets] = useState<MediaAsset[]>([]);
+
+  useEffect(() => {
+    if (!open) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      try {
+        const params = new URLSearchParams({ type: mediaType });
+        if (query.trim()) params.set("q", query.trim());
+        const res = await fetch(`/api/media-assets?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        const body = (await res.json().catch(() => null)) as
+          | { assets?: MediaAsset[]; error?: string }
+          | null;
+        if (!res.ok) throw new Error(body?.error || "No se pudo cargar la biblioteca.");
+        setAssets(body?.assets ?? []);
+      } catch (err) {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        toast.error(
+          err instanceof Error ? err.message : "No se pudo cargar la biblioteca.",
+        );
+      } finally {
+        setLoading(false);
+      }
+    }, 180);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [mediaType, open, query]);
+
+  return (
+    <>
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        onClick={() => setOpen(true)}
+        className="h-7 gap-1.5 px-2 text-[11px]"
+      >
+        <FolderOpen className="h-3.5 w-3.5" />
+        Biblioteca
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Biblioteca de medios</DialogTitle>
+            <DialogDescription>
+              Reutiliza archivos ya subidos para este tipo de mensaje.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="relative">
+            <Search className="text-muted-foreground absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2" />
+            <Input
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Buscar por nombre..."
+              className="bg-muted pl-9"
+            />
+          </div>
+          <div className="grid max-h-[420px] gap-2 overflow-y-auto pr-1 sm:grid-cols-2">
+            {loading && assets.length === 0 ? (
+              <div className="text-muted-foreground flex items-center gap-2 rounded-md border border-border p-3 text-xs">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                Cargando biblioteca...
+              </div>
+            ) : assets.length === 0 ? (
+              <div className="text-muted-foreground rounded-md border border-dashed border-border p-4 text-xs">
+                Todavia no hay archivos de este tipo.
+              </div>
+            ) : (
+              assets.map((asset) => (
+                <button
+                  key={asset.id}
+                  type="button"
+                  onClick={() => {
+                    onSelect(asset);
+                    setOpen(false);
+                  }}
+                  className="hover:bg-muted flex min-w-0 items-center gap-3 rounded-md border border-border bg-card p-2 text-left transition-colors"
+                >
+                  <MediaAssetThumb asset={asset} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-xs font-medium text-foreground">
+                      {asset.filename}
+                    </span>
+                    <span className="text-muted-foreground block text-[10px]">
+                      {formatBytes(asset.size_bytes)}
+                    </span>
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+function MediaAssetThumb({ asset }: { asset: MediaAsset }) {
+  if (asset.media_type === "image") {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={asset.public_url}
+        alt=""
+        className="h-12 w-12 shrink-0 rounded object-cover"
+      />
+    );
+  }
+  return (
+    <span className="bg-muted text-muted-foreground flex h-12 w-12 shrink-0 items-center justify-center rounded">
+      <Paperclip className="h-4 w-4" />
+    </span>
+  );
+}
+
+function formatBytes(value: number | null) {
+  if (!value) return "Tamano no disponible";
+  if (value < 1024 * 1024) return `${Math.round(value / 1024)} KB`;
+  return `${(value / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function WhatsAppTextPreview({ blocks }: { blocks: ContentMessageBlock[] }) {
+  return (
+    <div className="rounded-xl border border-border bg-[#0b141a] p-3">
+      <div className="mb-3 flex items-center gap-2 border-b border-white/10 pb-2">
+        <div className="h-7 w-7 rounded-full bg-emerald-500/25" />
+        <div>
+          <p className="text-xs font-semibold text-white">Vista previa</p>
+          <p className="text-[10px] text-white/55">WhatsApp</p>
+        </div>
+      </div>
+      <div className="space-y-2">
+        {blocks.map((block, idx) => {
+          if (block.type !== "text") {
+            return (
+              <div
+                key={block.id}
+                className="ml-auto max-w-[86%] overflow-hidden rounded-lg rounded-tr-sm bg-[#005c4b] text-xs text-white shadow-sm"
+              >
+                {block.type === "image" && block.media_url ? (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img
+                    src={block.media_url}
+                    alt={block.caption || "Imagen del flujo"}
+                    className="max-h-40 w-full object-cover"
+                  />
+                ) : block.type === "video" && block.media_url ? (
+                  <video
+                    src={block.media_url}
+                    className="max-h-40 w-full bg-black"
+                    controls
+                  />
+                ) : block.type === "audio" && block.media_url ? (
+                  <div className="px-3 py-3">
+                    <audio src={block.media_url} controls className="w-full" />
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 px-3 py-3">
+                    <Paperclip className="h-4 w-4" />
+                    <span className="truncate">
+                      {block.filename ||
+                        (block.type === "audio"
+                          ? "Audio"
+                          : block.type === "video"
+                            ? "Video"
+                            : "Documento")}
+                    </span>
+                  </div>
+                )}
+                {block.caption && (
+                  <div className="px-3 py-2 leading-relaxed">{block.caption}</div>
+                )}
+              </div>
+            );
+          }
+          return (
+            <div
+              key={block.id}
+              className="ml-auto max-w-[86%] rounded-lg rounded-tr-sm bg-[#005c4b] px-3 py-2 text-xs leading-relaxed text-white shadow-sm"
+            >
+              {block.text.trim() || (
+                <span className="text-white/55">Mensaje {idx + 1}</span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
 }
 
 // ============================================================
@@ -853,7 +1694,7 @@ function useUserTags(): UserTag[] {
 // ============================================================
 
 interface SendMediaCfg {
-  media_type?: "image" | "video" | "document";
+  media_type?: "image" | "video" | "audio" | "document";
   media_url?: string;
   caption?: string;
   filename?: string;
@@ -867,6 +1708,7 @@ interface SendMediaCfg {
 const MEDIA_ACCEPT: Record<NonNullable<SendMediaCfg["media_type"]>, string> = {
   image: "image/png,image/jpeg,image/webp",
   video: "video/mp4,video/3gpp",
+  audio: "audio/mpeg,audio/mp4,audio/ogg,audio/amr,audio/aac",
   document:
     "application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation,text/plain",
 };
@@ -905,12 +1747,23 @@ function SendMediaForm({
       try {
         // Account-scoped upload (path `account-<id>/...`) — see
         // uploadAccountMedia + migration 020's flow-media RLS policy.
-        const { publicUrl } = await uploadAccountMedia(FLOW_MEDIA_BUCKET, file);
+        const { publicUrl, path } = await uploadAccountMedia(
+          FLOW_MEDIA_BUCKET,
+          file,
+        );
         // Patch all fields in one call so the form doesn't re-render
         // with a half-uploaded state.
         onUpdateConfig({
           media_url: publicUrl,
           filename: file.name,
+        });
+        await registerFlowMediaAsset({
+          publicUrl,
+          path,
+          mediaType,
+          filename: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
         });
         toast.success("Archivo subido.");
       } catch (err) {
@@ -920,7 +1773,7 @@ function SendMediaForm({
         setUploading(false);
       }
     },
-    [onUpdateConfig],
+    [mediaType, onUpdateConfig],
   );
 
   const handleClear = () => {
@@ -950,6 +1803,7 @@ function SendMediaForm({
           <SelectContent>
             <SelectItem value="image">Imagen (PNG, JPEG, WebP)</SelectItem>
             <SelectItem value="video">Video (MP4, 3GP)</SelectItem>
+            <SelectItem value="audio">Audio (MP3, MP4, OGG, AMR, AAC)</SelectItem>
             <SelectItem value="document">
               Documento (PDF, Word, Excel, PowerPoint, TXT)
             </SelectItem>
@@ -958,7 +1812,18 @@ function SendMediaForm({
       </div>
 
       <div>
-        <label className="mb-1 block text-xs text-muted-foreground">Archivo</label>
+        <div className="mb-1 flex items-center justify-between gap-2">
+          <label className="block text-xs text-muted-foreground">Archivo</label>
+          <MediaLibraryDialog
+            mediaType={mediaType}
+            onSelect={(asset) =>
+              onUpdateConfig({
+                media_url: asset.public_url,
+                filename: asset.filename,
+              })
+            }
+          />
+        </div>
         {cfg.media_url ? (
           <div className="flex items-center gap-2 rounded-md border border-border bg-muted px-3 py-2 text-xs">
             <Paperclip className="h-3.5 w-3.5 shrink-0 text-cyan-400" />

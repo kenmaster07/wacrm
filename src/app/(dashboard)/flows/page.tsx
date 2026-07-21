@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -16,6 +16,11 @@ import {
   HelpCircle,
   UserPlus,
   FileText,
+  MoreVertical,
+  Copy,
+  Download,
+  ArchiveRestore,
+  FolderInput,
 } from "lucide-react";
 
 import { useCan } from "@/hooks/use-can";
@@ -29,6 +34,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
@@ -90,41 +102,56 @@ export default function FlowsPage() {
   const [newName, setNewName] = useState("");
   const [creating, setCreating] = useState(false);
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
+  const [editingFlow, setEditingFlow] = useState<FlowRow | null>(null);
+  const [editName, setEditName] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [updatingMeta, setUpdatingMeta] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<FlowRow | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [busyFlowId, setBusyFlowId] = useState<string | null>(null);
+
+  const loadFlows = useCallback(async (cancelled?: () => boolean) => {
+    try {
+      const [flowsRes, tmplRes] = await Promise.all([
+        fetch("/api/flows"),
+        fetch("/api/flows/templates"),
+      ]);
+      if (!flowsRes.ok) {
+        throw new Error(`Failed to load flows: ${flowsRes.status}`);
+      }
+      const flowsJson = (await flowsRes.json()) as { flows: FlowRow[] };
+      if (!cancelled?.()) setFlows(flowsJson.flows ?? []);
+      // Templates endpoint is forward-looking — if it 404s on an
+      // older deployment, gracefully fall through.
+      if (tmplRes.ok) {
+        const tmplJson = (await tmplRes.json()) as {
+          templates: TemplateSummary[];
+        };
+        if (!cancelled?.()) setTemplates(tmplJson.templates ?? []);
+      }
+    } catch (err) {
+      if (!cancelled?.()) {
+        console.error(err);
+        toast.error("No se pudieron cargar los flujos.");
+      }
+    } finally {
+      if (!cancelled?.()) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      try {
-        const [flowsRes, tmplRes] = await Promise.all([
-          fetch("/api/flows"),
-          fetch("/api/flows/templates"),
-        ]);
-        if (!flowsRes.ok) {
-          throw new Error(`Failed to load flows: ${flowsRes.status}`);
-        }
-        const flowsJson = (await flowsRes.json()) as { flows: FlowRow[] };
-        if (!cancelled) setFlows(flowsJson.flows ?? []);
-        // Templates endpoint is forward-looking — if it 404s on an
-        // older deployment, gracefully fall through.
-        if (tmplRes.ok) {
-          const tmplJson = (await tmplRes.json()) as {
-            templates: TemplateSummary[];
-          };
-          if (!cancelled) setTemplates(tmplJson.templates ?? []);
-        }
-      } catch (err) {
-        if (!cancelled) {
-          console.error(err);
-          toast.error("No se pudieron cargar los flujos.");
-        }
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
+    void loadFlows(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [loadFlows]);
+
+  function openEditDialog(flow: FlowRow) {
+    setEditingFlow(flow);
+    setEditName(flow.name);
+    setEditDescription(flow.description ?? "");
+  }
 
   async function handleCreate() {
     if (!newName.trim()) return;
@@ -139,14 +166,19 @@ export default function FlowsPage() {
           trigger_config: { keywords: [] },
         }),
       });
-      if (!res.ok) throw new Error(`Create failed: ${res.status}`);
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error ?? `No se pudo crear el flujo (${res.status})`);
+      }
       const json = (await res.json()) as { flow: FlowRow };
       setCreateOpen(false);
       setNewName("");
       router.push(`/flows/${json.flow.id}`);
     } catch (err) {
       console.error(err);
-      toast.error("No se pudo crear el flujo.");
+      toast.error(
+        err instanceof Error ? err.message : "No se pudo crear el flujo.",
+      );
     } finally {
       setCreating(false);
     }
@@ -175,19 +207,130 @@ export default function FlowsPage() {
     }
   }
 
-  async function handleDelete(flow: FlowRow) {
-    const yes = window.confirm(
-      `¿Eliminar "${flow.name}"? Las ejecuciones activas terminarán de inmediato.`,
-    );
-    if (!yes) return;
+  async function handleUpdateMeta() {
+    if (!editingFlow || !editName.trim()) return;
+    setUpdatingMeta(true);
     try {
-      const res = await fetch(`/api/flows/${flow.id}`, { method: "DELETE" });
+      const res = await fetch(`/api/flows/${editingFlow.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editName.trim(),
+          description: editDescription.trim() || null,
+        }),
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error ?? `Update failed: ${res.status}`);
+      }
+      const json = (await res.json()) as { flow: FlowRow };
+      setFlows((prev) =>
+        prev.map((flow) => (flow.id === editingFlow.id ? json.flow : flow)),
+      );
+      setEditingFlow(null);
+      toast.success("Flujo actualizado.");
+    } catch (err) {
+      console.error(err);
+      toast.error(
+        err instanceof Error ? err.message : "No se pudo actualizar el flujo.",
+      );
+    } finally {
+      setUpdatingMeta(false);
+    }
+  }
+
+  async function handleDuplicate(flow: FlowRow) {
+    setBusyFlowId(flow.id);
+    try {
+      const res = await fetch(`/api/flows/${flow.id}/duplicate`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error ?? `Duplicate failed: ${res.status}`);
+      }
+      toast.success("Flujo duplicado.");
+      await loadFlows();
+    } catch (err) {
+      console.error(err);
+      toast.error(err instanceof Error ? err.message : "No se pudo duplicar.");
+    } finally {
+      setBusyFlowId(null);
+    }
+  }
+
+  async function handleExport(flow: FlowRow) {
+    setBusyFlowId(flow.id);
+    try {
+      const res = await fetch(`/api/flows/${flow.id}/export`);
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error ?? `Export failed: ${res.status}`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${slugifyFilename(flow.name)}.json`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast.success("JSON exportado.");
+    } catch (err) {
+      console.error(err);
+      toast.error(err instanceof Error ? err.message : "No se pudo exportar.");
+    } finally {
+      setBusyFlowId(null);
+    }
+  }
+
+  async function handleArchiveToggle(flow: FlowRow) {
+    const nextStatus = flow.status === "archived" ? "draft" : "archived";
+    setBusyFlowId(flow.id);
+    try {
+      const res = await fetch(`/api/flows/${flow.id}/activate`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status: nextStatus }),
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error(json.error ?? `Status update failed: ${res.status}`);
+      }
+      const json = (await res.json()) as { flow: FlowRow };
+      setFlows((prev) =>
+        prev.map((item) => (item.id === flow.id ? json.flow : item)),
+      );
+      toast.success(
+        nextStatus === "archived" ? "Flujo archivado." : "Flujo restaurado.",
+      );
+    } catch (err) {
+      console.error(err);
+      toast.error(
+        err instanceof Error ? err.message : "No se pudo actualizar el estado.",
+      );
+    } finally {
+      setBusyFlowId(null);
+    }
+  }
+
+  async function handleDelete() {
+    if (!pendingDelete) return;
+    setDeleting(true);
+    try {
+      const res = await fetch(`/api/flows/${pendingDelete.id}`, {
+        method: "DELETE",
+      });
       if (!res.ok) throw new Error(`Delete failed: ${res.status}`);
-      setFlows((prev) => prev.filter((f) => f.id !== flow.id));
+      setFlows((prev) => prev.filter((flow) => flow.id !== pendingDelete.id));
+      setPendingDelete(null);
       toast.success("Flujo eliminado.");
     } catch (err) {
       console.error(err);
       toast.error("No se pudo eliminar el flujo.");
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -236,7 +379,15 @@ export default function FlowsPage() {
               key={flow.id}
               flow={flow}
               onEdit={() => router.push(`/flows/${flow.id}`)}
-              onDelete={() => handleDelete(flow)}
+              onRename={() => openEditDialog(flow)}
+              onDuplicate={() => void handleDuplicate(flow)}
+              onExport={() => void handleExport(flow)}
+              onArchiveToggle={() => void handleArchiveToggle(flow)}
+              onMoveToFolder={() =>
+                toast.info("Carpetas requiere una migración de base de datos.")
+              }
+              onDelete={() => setPendingDelete(flow)}
+              busy={busyFlowId === flow.id}
             />
           ))}
         </div>
@@ -318,6 +469,93 @@ export default function FlowsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      <Dialog
+        open={!!editingFlow}
+        onOpenChange={(open) => {
+          if (!open) setEditingFlow(null);
+        }}
+      >
+        <DialogContent className="bg-popover text-popover-foreground">
+          <DialogHeader>
+            <DialogTitle>Editar flujo</DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              Cambia el nombre y la descripcion interna del flujo.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3">
+            <Input
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              placeholder="Nombre del flujo"
+              className="bg-muted"
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void handleUpdateMeta();
+              }}
+            />
+            <Input
+              value={editDescription}
+              onChange={(e) => setEditDescription(e.target.value)}
+              placeholder="Descripcion interna"
+              className="bg-muted"
+            />
+          </div>
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              onClick={() => setEditingFlow(null)}
+              disabled={updatingMeta}
+            >
+              Cancelar
+            </Button>
+            <Button
+              onClick={() => void handleUpdateMeta()}
+              disabled={!editName.trim() || updatingMeta}
+            >
+              {updatingMeta && <Loader2 className="h-4 w-4 animate-spin" />}
+              Guardar cambios
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={!!pendingDelete}
+        onOpenChange={(open) => {
+          if (!open) setPendingDelete(null);
+        }}
+      >
+        <DialogContent className="bg-popover text-popover-foreground">
+          <DialogHeader>
+            <DialogTitle>Eliminar flujo</DialogTitle>
+            <DialogDescription className="text-muted-foreground">
+              Esto eliminara permanentemente &quot;{pendingDelete?.name}&quot; y sus
+              nodos. Las ejecuciones activas terminaran de inmediato.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              variant="ghost"
+              onClick={() => setPendingDelete(null)}
+              disabled={deleting}
+            >
+              Cancelar
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => void handleDelete()}
+              disabled={deleting}
+            >
+              {deleting ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Trash2 className="h-4 w-4" />
+              )}
+              Eliminar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
@@ -358,11 +596,23 @@ function EmptyState({
 function FlowCard({
   flow,
   onEdit,
+  onRename,
+  onDuplicate,
+  onExport,
+  onArchiveToggle,
+  onMoveToFolder,
   onDelete,
+  busy,
 }: {
   flow: FlowRow;
   onEdit: () => void;
+  onRename: () => void;
+  onDuplicate: () => void;
+  onExport: () => void;
+  onArchiveToggle: () => void;
+  onMoveToFolder: () => void;
   onDelete: () => void;
+  busy: boolean;
 }) {
   const triggerSummary = describeTrigger(flow);
   const StatusIcon =
@@ -380,16 +630,70 @@ function FlowCard({
             {flow.name}
           </h3>
         </div>
-        <Badge
-          variant="outline"
-          className={cn(
-            "shrink-0 gap-1 text-[10px]",
-            STATUS_COLORS[flow.status],
-          )}
-        >
-          <StatusIcon className="h-3 w-3" />
-          {STATUS_LABELS[flow.status]}
-        </Badge>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Badge
+            variant="outline"
+            className={cn(
+              "shrink-0 gap-1 text-[10px]",
+              STATUS_COLORS[flow.status],
+            )}
+          >
+            <StatusIcon className="h-3 w-3" />
+            {STATUS_LABELS[flow.status]}
+          </Badge>
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={busy}
+              aria-label={`Acciones de ${flow.name}`}
+            >
+              {busy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <MoreVertical className="h-4 w-4" />
+              )}
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              <DropdownMenuItem onClick={onEdit}>
+                <Pencil className="h-4 w-4" />
+                Abrir editor
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={onRename}>
+                <Pencil className="h-4 w-4" />
+                Editar nombre
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={onMoveToFolder}>
+                <FolderInput className="h-4 w-4" />
+                Mover a carpeta
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem onClick={onDuplicate}>
+                <Copy className="h-4 w-4" />
+                Duplicar flujo
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={onExport}>
+                <Download className="h-4 w-4" />
+                Exportar JSON
+              </DropdownMenuItem>
+              <DropdownMenuItem onClick={onArchiveToggle}>
+                {flow.status === "archived" ? (
+                  <ArchiveRestore className="h-4 w-4" />
+                ) : (
+                  <Archive className="h-4 w-4" />
+                )}
+                {flow.status === "archived" ? "Restaurar" : "Archivar"}
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                onClick={onDelete}
+                className="text-red-400 focus:text-red-300"
+              >
+                <Trash2 className="h-4 w-4" />
+                Eliminar
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
 
       <p className="mt-2 line-clamp-2 text-xs text-muted-foreground">
@@ -404,21 +708,32 @@ function FlowCard({
       </div>
 
       <div className="mt-4 flex items-center justify-end gap-2 border-t border-border pt-3">
-        <Button variant="ghost" size="sm" onClick={onEdit}>
+        <Button variant="ghost" size="sm" onClick={onEdit} disabled={busy}>
           <Pencil className="h-3.5 w-3.5" />
           Editar
         </Button>
         <Button
-          variant="ghost"
+          variant="outline"
           size="sm"
-          onClick={onDelete}
-          className="text-red-400 hover:bg-red-500/10 hover:text-red-300"
+          onClick={onDuplicate}
+          disabled={busy}
         >
-          <Trash2 className="h-3.5 w-3.5" />
-          Eliminar
+          <Copy className="h-3.5 w-3.5" />
+          Duplicar
         </Button>
       </div>
     </div>
+  );
+}
+
+function slugifyFilename(name: string): string {
+  return (
+    name
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 80) || "flujo"
   );
 }
 

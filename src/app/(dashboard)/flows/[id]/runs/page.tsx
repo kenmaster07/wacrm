@@ -299,10 +299,28 @@ const EVENT_COLOR: Record<string, string> = {
   message_sent: "text-sky-300",
   reply_received: "text-primary",
   fallback_fired: "text-amber-300",
+  follow_up_sent: "text-cyan-300",
+  follow_up_failed: "text-red-300",
+  sale_detected: "text-emerald-300",
   handoff: "text-amber-300",
   timeout: "text-muted-foreground",
   error: "text-red-300",
   completed: "text-emerald-300",
+};
+
+const EVENT_LABEL: Record<string, string> = {
+  started: "inicio",
+  node_entered: "nodo",
+  message_sent: "mensaje",
+  reply_received: "respuesta",
+  fallback_fired: "fallback",
+  follow_up_sent: "seguimiento",
+  follow_up_failed: "seg. fallido",
+  sale_detected: "venta",
+  handoff: "agente",
+  timeout: "timeout",
+  error: "error",
+  completed: "fin",
 };
 
 function EventLine({ ev }: { ev: EventRow }) {
@@ -313,7 +331,7 @@ function EventLine({ ev }: { ev: EventRow }) {
         {format(new Date(ev.created_at), "HH:mm:ss")}
       </span>
       <span className={cn("w-32 shrink-0 font-mono text-[10px]", cls)}>
-        {ev.event_type}
+        {EVENT_LABEL[ev.event_type] ?? ev.event_type}
       </span>
       {ev.node_key && (
         <code className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] text-muted-foreground">
@@ -332,7 +350,15 @@ function EventLine({ ev }: { ev: EventRow }) {
 function summarizePayload(payload: Record<string, unknown>): string {
   // Show the keys that matter most to a human debugger; full JSON is
   // available via the "Captured vars" details panel for the run.
-  const keys = ["reply_id", "captured_key", "reason", "advancing_to"];
+  const keys = [
+    "matched",
+    "confidence",
+    "whatsapp_message_id",
+    "reply_id",
+    "captured_key",
+    "reason",
+    "advancing_to",
+  ];
   for (const k of keys) {
     if (k in payload && payload[k] !== null && payload[k] !== undefined) {
       return `${k}=${String(payload[k]).slice(0, 80)}`;
