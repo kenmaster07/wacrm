@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useAuth } from '@/hooks/use-auth';
 import { formatCurrency } from '@/lib/currency';
@@ -38,6 +38,12 @@ import {
   X,
   DollarSign,
   LayoutTemplate,
+  StickyNote,
+  Briefcase,
+  Trophy,
+  XCircle,
+  Star,
+  Clock,
 } from 'lucide-react';
 
 interface ContactDetailViewProps {
@@ -370,6 +376,67 @@ export function ContactDetailView({
     }
   }
 
+  // Activity tab — a lightweight timeline derived from data already loaded
+  // for the Notes and Deals tabs (no separate activity_log table yet).
+  type ActivityItem = {
+    id: string;
+    icon: React.ReactNode;
+    label: string;
+    detail?: string;
+    timestamp: string;
+  };
+
+  const activity = useMemo<ActivityItem[]>(() => {
+    const items: ActivityItem[] = [];
+
+    for (const note of notes) {
+      items.push({
+        id: `note-${note.id}`,
+        icon: <StickyNote className="size-3.5 text-blue-400" />,
+        label: 'Nota agregada',
+        detail: note.note_text,
+        timestamp: note.created_at,
+      });
+    }
+
+    for (const deal of deals) {
+      items.push({
+        id: `deal-created-${deal.id}`,
+        icon: <Briefcase className="size-3.5 text-muted-foreground" />,
+        label: `Negocio creado: ${deal.title}`,
+        timestamp: deal.created_at,
+      });
+      if (deal.qualified_at) {
+        items.push({
+          id: `deal-qualified-${deal.id}`,
+          icon: <Star className="size-3.5 fill-current text-amber-500" />,
+          label: `Negocio calificado: ${deal.title}`,
+          timestamp: deal.qualified_at,
+        });
+      }
+      if (deal.status === 'won' && deal.updated_at) {
+        items.push({
+          id: `deal-won-${deal.id}`,
+          icon: <Trophy className="size-3.5 text-primary" />,
+          label: `Negocio ganado: ${deal.title}`,
+          timestamp: deal.updated_at,
+        });
+      }
+      if (deal.status === 'lost' && deal.updated_at) {
+        items.push({
+          id: `deal-lost-${deal.id}`,
+          icon: <XCircle className="size-3.5 text-red-400" />,
+          label: `Negocio perdido: ${deal.title}`,
+          timestamp: deal.updated_at,
+        });
+      }
+    }
+
+    return items.sort(
+      (a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
+    );
+  }, [notes, deals]);
+
   function getInitials(name?: string | null) {
     if (!name) return '?';
     return name
@@ -485,6 +552,12 @@ export function ContactDetailView({
                   className="data-active:bg-muted data-active:text-primary text-muted-foreground"
                 >
                   Negocios
+                </TabsTrigger>
+                <TabsTrigger
+                  value="activity"
+                  className="data-active:bg-muted data-active:text-primary text-muted-foreground"
+                >
+                  Actividad
                 </TabsTrigger>
               </TabsList>
 
@@ -742,6 +815,47 @@ export function ContactDetailView({
                               {deal.status === 'won' ? 'ganado' : 'perdido'}
                             </span>
                           )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </TabsContent>
+
+              {/* Activity Tab */}
+              <TabsContent value="activity" className="flex-1 overflow-y-auto px-4 py-3">
+                {loadingNotes || loadingDeals ? (
+                  <div className="flex items-center justify-center py-8">
+                    <Loader2 className="size-5 animate-spin text-muted-foreground" />
+                  </div>
+                ) : activity.length === 0 ? (
+                  <p className="text-sm text-muted-foreground text-center py-8">
+                    Aún no hay actividad.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {activity.map((item) => (
+                      <div key={item.id} className="flex gap-2.5">
+                        <div className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-muted">
+                          {item.icon}
+                        </div>
+                        <div className="flex-1 min-w-0 border-b border-border/50 pb-3">
+                          <p className="text-sm text-foreground">{item.label}</p>
+                          {item.detail && (
+                            <p className="mt-0.5 text-xs text-muted-foreground whitespace-pre-wrap">
+                              {item.detail}
+                            </p>
+                          )}
+                          <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
+                            <Clock className="size-3" />
+                            {new Date(item.timestamp).toLocaleDateString('es', {
+                              month: 'short',
+                              day: 'numeric',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </p>
                         </div>
                       </div>
                     ))}

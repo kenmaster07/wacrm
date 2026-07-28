@@ -335,6 +335,9 @@ export interface Deal {
   notes?: string;
   expected_close_date?: string;
   status?: DealStatus;
+  /** Set when qualified from the pipeline board's three-dot menu (migration 036). */
+  qualified_at?: string | null;
+  qualified_by?: string | null;
   created_at: string;
   updated_at?: string;
   contact?: Contact;

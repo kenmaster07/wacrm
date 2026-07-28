@@ -27,6 +27,8 @@ interface PipelineBoardProps {
   onDealMoved: (dealId: string, newStageId: string) => void;
   onAddDeal: (stageId: string) => void;
   onEditDeal: (deal: Deal) => void;
+  onViewContact?: (deal: Deal) => void;
+  onToggleQualify?: (deal: Deal) => void;
 }
 
 export function PipelineBoard({
@@ -35,6 +37,8 @@ export function PipelineBoard({
   onDealMoved,
   onAddDeal,
   onEditDeal,
+  onViewContact,
+  onToggleQualify,
 }: PipelineBoardProps) {
   const { defaultCurrency } = useAuth();
   const [activeDealId, setActiveDealId] = useState<string | null>(null);
@@ -118,6 +122,8 @@ export function PipelineBoard({
               currency={defaultCurrency}
               onAddDeal={onAddDeal}
               onEditDeal={onEditDeal}
+              onViewContact={onViewContact}
+              onToggleQualify={onToggleQualify}
             />
           );
         })}
@@ -192,6 +198,8 @@ function StageColumn({
   currency,
   onAddDeal,
   onEditDeal,
+  onViewContact,
+  onToggleQualify,
 }: {
   stage: PipelineStage;
   deals: Deal[];
@@ -199,6 +207,8 @@ function StageColumn({
   currency: string;
   onAddDeal: (stageId: string) => void;
   onEditDeal: (deal: Deal) => void;
+  onViewContact?: (deal: Deal) => void;
+  onToggleQualify?: (deal: Deal) => void;
 }) {
   const { setNodeRef, isOver } = useDroppable({ id: stage.id });
 
@@ -246,6 +256,8 @@ function StageColumn({
               deal={deal}
               stage={stage}
               onEdit={onEditDeal}
+              onViewContact={onViewContact}
+              onToggleQualify={onToggleQualify}
             />
           ))
         )}
@@ -268,10 +280,14 @@ function DraggableDealCard({
   deal,
   stage,
   onEdit,
+  onViewContact,
+  onToggleQualify,
 }: {
   deal: Deal;
   stage: PipelineStage;
   onEdit: (deal: Deal) => void;
+  onViewContact?: (deal: Deal) => void;
+  onToggleQualify?: (deal: Deal) => void;
 }) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
     id: deal.id,
@@ -284,7 +300,13 @@ function DraggableDealCard({
       {...attributes}
       style={{ opacity: isDragging ? 0.3 : 1, touchAction: "none" }}
     >
-      <DealCard deal={deal} stage={stage} onEdit={onEdit} />
+      <DealCard
+        deal={deal}
+        stage={stage}
+        onEdit={onEdit}
+        onViewContact={onViewContact}
+        onToggleQualify={onToggleQualify}
+      />
     </div>
   );
 }

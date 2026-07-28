@@ -7,6 +7,7 @@ import { PipelineBoard } from "@/components/pipelines/pipeline-board";
 import { PipelineSettings } from "@/components/pipelines/pipeline-settings";
 import { DealForm } from "@/components/pipelines/deal-form";
 import { PipelineAnalytics } from "@/components/pipelines/pipeline-analytics";
+import { ContactDetailView } from "@/components/contacts/contact-detail-view";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -67,6 +68,10 @@ export default function PipelinesPage() {
   const [dealFormOpen, setDealFormOpen] = useState(false);
   const [editingDeal, setEditingDeal] = useState<Deal | null>(null);
   const [defaultStageId, setDefaultStageId] = useState<string>("");
+
+  // Contact profile drawer, opened from a deal card's three-dot menu.
+  const [contactDetailOpen, setContactDetailOpen] = useState(false);
+  const [viewingContactId, setViewingContactId] = useState<string | null>(null);
 
   // Guard against double-seeding (React StrictMode double-effect in dev).
   const seedAttempted = useRef(false);
@@ -245,6 +250,54 @@ export default function PipelinesPage() {
     setDealFormOpen(true);
   }, []);
 
+  const handleViewContact = useCallback((deal: Deal) => {
+    if (!deal.contact_id) return;
+    setViewingContactId(deal.contact_id);
+    setContactDetailOpen(true);
+  }, []);
+
+  const handleToggleQualify = useCallback(
+    async (deal: Deal) => {
+      const qualifying = !deal.qualified_at;
+      let qualifiedBy: string | null = null;
+      if (qualifying) {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        qualifiedBy = session?.user?.id ?? null;
+      }
+
+      // Optimistic update — board already shows the badge; just persist.
+      setDeals((prev) =>
+        prev.map((d) =>
+          d.id === deal.id
+            ? {
+                ...d,
+                qualified_at: qualifying ? new Date().toISOString() : null,
+                qualified_by: qualifying ? qualifiedBy : null,
+              }
+            : d,
+        ),
+      );
+
+      const { error } = await supabase
+        .from("deals")
+        .update({
+          qualified_at: qualifying ? new Date().toISOString() : null,
+          qualified_by: qualifying ? qualifiedBy : null,
+        })
+        .eq("id", deal.id);
+
+      if (error) {
+        toast.error("No se pudo actualizar la calificación");
+        refreshDeals();
+      } else {
+        toast.success(qualifying ? "Negocio calificado" : "Calificación quitada");
+      }
+    },
+    [supabase, refreshDeals],
+  );
+
   async function handleCreatePipeline() {
     const name = newPipelineName.trim();
     if (!name) return;
@@ -417,6 +470,8 @@ export default function PipelinesPage() {
             onDealMoved={handleDealMoved}
             onAddDeal={handleAddDeal}
             onEditDeal={handleEditDeal}
+            onViewContact={handleViewContact}
+            onToggleQualify={handleToggleQualify}
           />
         </>
       )}
@@ -486,6 +541,14 @@ export default function PipelinesPage() {
         stages={stages}
         defaultStageId={defaultStageId}
         onSaved={refreshDeals}
+      />
+
+      {/* Contact profile drawer (from a deal card's three-dot menu) */}
+      <ContactDetailView
+        open={contactDetailOpen}
+        onOpenChange={setContactDetailOpen}
+        contactId={viewingContactId}
+        onUpdated={refreshDeals}
       />
     </div>
   );
