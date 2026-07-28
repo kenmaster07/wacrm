@@ -1373,3 +1373,102 @@ async function startNewRun(
     outcome: outcome.outcome === "advanced" ? "started" : outcome.outcome,
   };
 }
+
+// ============================================================
+// Manual trigger (ChatPro Video 4 parity) — starts a flow for a
+// contact from the inbox contact panel, bypassing keyword/first-
+// inbound entry matching entirely. Reuses the exact same run +
+// advance machinery as `startNewRun` so a manually-started run is
+// indistinguishable from an inbound-triggered one downstream (same
+// `flow_run_events`, same follow-up scheduling, same counters).
+// ============================================================
+
+export type ManualTriggerOutcome =
+  | "started"
+  | "already_active"
+  | "flow_not_found"
+  | "flow_not_active"
+  | "no_entry_node";
+
+export interface ManualTriggerResult {
+  outcome: ManualTriggerOutcome;
+  flow_run_id?: string;
+  /** Set on `already_active` — the name of the flow already running
+   *  for this contact, so the UI can show "Flujo activo: X". */
+  active_flow_name?: string;
+}
+
+export async function triggerFlowManually(input: {
+  accountId: string;
+  flowId: string;
+  contactId: string;
+  conversationId: string;
+  triggeredByUserId: string;
+}): Promise<ManualTriggerResult> {
+  const db = supabaseAdmin();
+
+  const flow = await loadFlow(db, input.flowId);
+  if (!flow || flow.account_id !== input.accountId) {
+    return { outcome: "flow_not_found" };
+  }
+  if (flow.status !== "active") {
+    return { outcome: "flow_not_active" };
+  }
+  if (!flow.entry_node_id) {
+    return { outcome: "no_entry_node" };
+  }
+
+  const activeRun = await loadActiveRunForContact(
+    db,
+    input.accountId,
+    input.contactId,
+  );
+  if (activeRun) {
+    const activeFlow = await loadFlow(db, activeRun.flow_id);
+    return { outcome: "already_active", active_flow_name: activeFlow?.name };
+  }
+
+  const nodes = await loadAllNodes(db, flow.id);
+
+  // Same partial unique index as startNewRun protects against a
+  // concurrent manual click / inbound webhook racing to start a run
+  // for the same contact.
+  const { data: inserted, error: insErr } = await db
+    .from("flow_runs")
+    .insert({
+      flow_id: flow.id,
+      account_id: flow.account_id,
+      user_id: flow.user_id,
+      contact_id: input.contactId,
+      conversation_id: input.conversationId,
+      status: "active",
+      current_node_key: flow.entry_node_id,
+    })
+    .select("*")
+    .maybeSingle();
+  if (insErr) {
+    const msg = insErr.message ?? "";
+    if (msg.includes("23505") || msg.includes("duplicate key")) {
+      return { outcome: "already_active" };
+    }
+    console.error("[flows] triggerFlowManually insert error:", insErr.message);
+    return { outcome: "flow_not_found" };
+  }
+
+  const run = inserted as FlowRunRow;
+  await logEvent(db, run.id, "started", flow.entry_node_id, {
+    flow_id: flow.id,
+    trigger_type: "manual",
+    triggered_by_user_id: input.triggeredByUserId,
+  });
+  await scheduleFollowUpJob(db, flow, run);
+  const { error: incErr } = await db.rpc("increment_flow_execution_count", {
+    p_flow_id: flow.id,
+  });
+  if (incErr) {
+    console.error("[flows] execution_count rpc error:", incErr.message);
+  }
+
+  await advanceFromNodeKey(db, run, flow.entry_node_id!, nodes);
+  return { outcome: "started", flow_run_id: run.id };
+}
