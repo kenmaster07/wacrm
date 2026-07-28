@@ -1,4 +1,5 @@
 import { AiError, type ChatMessage } from '../types'
+import { MAX_OUTPUT_TOKENS } from '../defaults'
 
 // ============================================================
 // Bits shared by the OpenAI + Anthropic adapters.
@@ -87,4 +88,58 @@ export function mergeConsecutive(messages: ChatMessage[]): ChatMessage[] {
     }
   }
   return out
+}
+
+interface OpenAiCompatibleResponse {
+  choices?: { message?: { content?: string } }[]
+}
+
+/**
+ * Shared caller for every OpenAI-Chat-Completions-compatible endpoint.
+ * OpenAI, Groq, and DeepSeek all speak this exact wire format — only
+ * the base URL and provider name (for error messages) differ, so
+ * their adapters are one-line wrappers around this instead of three
+ * near-identical copies of the same fetch/parse logic.
+ */
+export async function generateOpenAiCompatible(
+  args: ProviderArgs,
+  opts: { url: string; providerLabel: string },
+): Promise<string> {
+  const { apiKey, model, systemPrompt, messages, timeoutMs, temperature, maxTokens } = args
+
+  let res: Response
+  try {
+    res = await fetch(opts.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          ...mergeConsecutive(messages),
+        ],
+        max_tokens: maxTokens ?? MAX_OUTPUT_TOKENS,
+        ...(temperature !== undefined ? { temperature } : {}),
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+  } catch (err) {
+    throw toNetworkError(err)
+  }
+
+  if (!res.ok) {
+    throw await providerHttpError(opts.providerLabel, res)
+  }
+
+  const data = (await res.json().catch(() => null)) as OpenAiCompatibleResponse | null
+  const text = data?.choices?.[0]?.message?.content
+  if (!text || typeof text !== 'string' || !text.trim()) {
+    throw new AiError(`${opts.providerLabel} returned an empty response.`, {
+      code: 'empty_response',
+    })
+  }
+  return text
 }

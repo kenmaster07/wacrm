@@ -6,7 +6,12 @@
 // whether the account is on OpenAI or Anthropic.
 // ============================================================
 
-export type AiProvider = 'openai' | 'anthropic'
+/** `gemini`/`groq`/`deepseek` are selectable per-flow (Motor IA tab,
+ *  migration 038) with the flow's own API key(s) — see
+ *  flow-ai-keys.ts. The account-level Settings → AI Assistant panel
+ *  (`ai_configs`) still only offers openai/anthropic; broadening that
+ *  is a separate, deliberate decision this doesn't make. */
+export type AiProvider = 'openai' | 'anthropic' | 'gemini' | 'groq' | 'deepseek'
 
 /**
  * Account AI setup, decrypted and ready to use. Produced by

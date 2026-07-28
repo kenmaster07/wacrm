@@ -6,7 +6,9 @@ import { retrieveKnowledge } from './knowledge'
 import { generateReply } from './generate'
 import { buildSystemPrompt } from './defaults'
 import { latestUserMessage } from './query'
+import { getNextFlowApiKey, markFlowApiKeyRateLimited } from './flow-ai-keys'
 import { engineSendText } from '@/lib/flows/meta-send'
+import { AiError } from './types'
 import type { ChatMessage } from './types'
 import type { FlowAiConfig } from './flow-types'
 
@@ -125,21 +127,32 @@ export async function dispatchFlowAiReply(
       }
     }
 
-    // Only the account's actually-configured provider has a usable
-    // key today. A flow selecting a different provider than the
-    // account's falls through to the normal fallback policy rather
-    // than firing a request with a mismatched key — full per-flow
-    // key/provider selection is Video 09's scope (multi-provider +
-    // key rotation).
+    // "auto" inherits the account's provider; anything else is an
+    // explicit pick that needs its own key from the flow's rotation
+    // pool (§ "Motor IA" > "API Key Propia") — the account's key only
+    // ever covers the account's own provider, never a different one.
     const effectiveProvider =
-      flowConfig.provider === 'auto' || flowConfig.provider === accountConfig.provider
-        ? accountConfig.provider
-        : null
-    if (!effectiveProvider) {
-      console.warn(
-        `[flow ai] flow ${flowId} selected provider "${flowConfig.provider}" but account is configured for "${accountConfig.provider}" — skipping until multi-provider keys land.`,
-      )
-      return 'skip'
+      flowConfig.provider === 'auto' ? accountConfig.provider : flowConfig.provider
+
+    let apiKey: string
+    let rotatedKeyId: string | undefined
+    if (effectiveProvider === accountConfig.provider) {
+      // Same provider as the account default — prefer the flow's own
+      // rotation pool if it has one (keeps a busy flow off the shared
+      // account key), else fall back to the account's key.
+      const rotated = await getNextFlowApiKey(db, flowConfig.id)
+      apiKey = rotated?.apiKey ?? accountConfig.apiKey
+      rotatedKeyId = rotated?.id
+    } else {
+      const rotated = await getNextFlowApiKey(db, flowConfig.id)
+      if (!rotated) {
+        console.warn(
+          `[flow ai] flow ${flowId} selected provider "${flowConfig.provider}" with no own API key configured — skipping.`,
+        )
+        return 'skip'
+      }
+      apiKey = rotated.apiKey
+      rotatedKeyId = rotated.id
     }
 
     const knowledge = await retrieveKnowledge(
@@ -158,17 +171,42 @@ export async function dispatchFlowAiReply(
     // an exchange is roughly a user+assistant pair, so *2.
     const windowedMessages: ChatMessage[] = messages.slice(-flowConfig.memoryWindow * 2)
 
-    const { text, handoff } = await generateReply({
-      config: {
-        ...accountConfig,
-        provider: effectiveProvider,
-        model: flowConfig.model || accountConfig.model,
-      },
-      systemPrompt,
-      messages: windowedMessages,
-      temperature: flowConfig.temperature,
-      maxTokens: flowConfig.maxTokens,
-    })
+    const effectiveConfig = {
+      ...accountConfig,
+      provider: effectiveProvider,
+      model: flowConfig.model || accountConfig.model,
+      apiKey,
+    }
+
+    let text: string
+    let handoff: boolean
+    try {
+      ;({ text, handoff } = await generateReply({
+        config: effectiveConfig,
+        systemPrompt,
+        messages: windowedMessages,
+        temperature: flowConfig.temperature,
+        maxTokens: flowConfig.maxTokens,
+      }))
+    } catch (err) {
+      // One retry on rate-limit with the next key in the pool — the
+      // whole point of "N keys con rotación" is riding out a 429
+      // without dropping the customer's message.
+      if (err instanceof AiError && err.code === 'rate_limited' && rotatedKeyId) {
+        await markFlowApiKeyRateLimited(db, rotatedKeyId)
+        const retryKey = await getNextFlowApiKey(db, flowConfig.id, rotatedKeyId)
+        if (!retryKey) throw err
+        ;({ text, handoff } = await generateReply({
+          config: { ...effectiveConfig, apiKey: retryKey.apiKey },
+          systemPrompt,
+          messages: windowedMessages,
+          temperature: flowConfig.temperature,
+          maxTokens: flowConfig.maxTokens,
+        }))
+      } else {
+        throw err
+      }
+    }
 
     if (handoff || !text) return 'handoff'
 

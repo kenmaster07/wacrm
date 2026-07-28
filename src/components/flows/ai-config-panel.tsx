@@ -93,13 +93,13 @@ const DEFAULT_CONFIG: Omit<FlowAiConfig, 'id' | 'flowId' | 'accountId'> = {
   voiceId: null,
 };
 
-const PROVIDERS: { id: FlowAiProvider; label: string; wired: boolean }[] = [
-  { id: 'auto', label: 'Auto', wired: true },
-  { id: 'openai', label: 'OpenAI', wired: true },
-  { id: 'anthropic', label: 'Anthropic', wired: true },
-  { id: 'gemini', label: 'Gemini', wired: false },
-  { id: 'groq', label: 'Groq', wired: false },
-  { id: 'deepseek', label: 'DeepSeek', wired: false },
+const PROVIDERS: { id: FlowAiProvider; label: string; hint: string }[] = [
+  { id: 'auto', label: 'Auto', hint: 'Usa el del sistema' },
+  { id: 'openai', label: 'OpenAI', hint: 'Avanzado' },
+  { id: 'gemini', label: 'Gemini', hint: '' },
+  { id: 'groq', label: 'Groq', hint: 'Ultra rápido' },
+  { id: 'anthropic', label: 'Anthropic', hint: '' },
+  { id: 'deepseek', label: 'DeepSeek', hint: 'Económico' },
 ];
 
 const INTELLIGENCE_LEVELS: { id: FlowAiIntelligenceLevel; label: string; hint: string }[] = [
@@ -170,6 +170,17 @@ export function FlowAiConfigPanel({ open, onOpenChange, flowId }: FlowAiConfigPa
   const [items, setItems] = useState<FlowAiMultimediaItem[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
 
+  // "API Key Propia" (own_api_keys, comma-separated, rotated round-
+  // robin — see flow-ai-keys.ts). Never round-tripped from the server
+  // (only a count is), so the field starts blank and is sent only when
+  // the admin actually types into it — same masked-field convention as
+  // the account-level AI settings panel.
+  const [ownApiKeysInput, setOwnApiKeysInput] = useState('');
+  const [ownApiKeysEdited, setOwnApiKeysEdited] = useState(false);
+  const [ownKeysCount, setOwnKeysCount] = useState(0);
+  const [validating, setValidating] = useState(false);
+  const [validation, setValidation] = useState<{ valid: boolean; error?: string } | null>(null);
+
   const fetchConfig = useCallback(async () => {
     setLoading(true);
     try {
@@ -180,6 +191,10 @@ export function FlowAiConfigPanel({ open, onOpenChange, flowId }: FlowAiConfigPa
       } else {
         setConfig(DEFAULT_CONFIG);
       }
+      setOwnKeysCount(payload.own_keys_count ?? 0);
+      setOwnApiKeysInput('');
+      setOwnApiKeysEdited(false);
+      setValidation(null);
     } finally {
       setLoading(false);
     }
@@ -218,15 +233,22 @@ export function FlowAiConfigPanel({ open, onOpenChange, flowId }: FlowAiConfigPa
   const handleSave = useCallback(async () => {
     setSaving(true);
     try {
+      const body: Record<string, unknown> = toApiBody(config);
+      if (ownApiKeysEdited) body.own_api_keys = ownApiKeysInput;
       const res = await fetch(`/api/flows/${flowId}/ai-config`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(toApiBody(config)),
+        body: JSON.stringify(body),
       });
       const payload = await res.json().catch(() => ({}));
       if (!res.ok) {
         toast.error(payload?.error ?? 'No se pudo guardar la configuración');
         return;
+      }
+      if (payload.own_keys_count !== undefined) {
+        setOwnKeysCount(payload.own_keys_count);
+        setOwnApiKeysInput('');
+        setOwnApiKeysEdited(false);
       }
       toast.success('Configuración IA guardada');
     } catch {
@@ -234,7 +256,27 @@ export function FlowAiConfigPanel({ open, onOpenChange, flowId }: FlowAiConfigPa
     } finally {
       setSaving(false);
     }
-  }, [flowId, config]);
+  }, [flowId, config, ownApiKeysEdited, ownApiKeysInput]);
+
+  const handleValidateKey = useCallback(async () => {
+    const firstKey = ownApiKeysInput.split(',')[0]?.trim();
+    if (!firstKey || config.provider === 'auto') return;
+    setValidating(true);
+    setValidation(null);
+    try {
+      const res = await fetch(`/api/flows/${flowId}/ai-config/validate-key`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: config.provider, api_key: firstKey, model: config.model }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      setValidation({ valid: Boolean(payload.valid), error: payload.error });
+    } catch {
+      setValidation({ valid: false, error: 'No se pudo validar' });
+    } finally {
+      setValidating(false);
+    }
+  }, [flowId, ownApiKeysInput, config.provider, config.model]);
 
   const set = <K extends keyof LocalConfig>(key: K, value: LocalConfig[K]) =>
     setConfig((prev) => ({ ...prev, [key]: value }));
@@ -316,15 +358,61 @@ export function FlowAiConfigPanel({ open, onOpenChange, flowId }: FlowAiConfigPa
                       }`}
                     >
                       {p.label}
-                      {!p.wired && (
+                      {p.hint && (
                         <span className="mt-0.5 block text-[10px] text-muted-foreground">
-                          próximamente
+                          {p.hint}
                         </span>
                       )}
                     </button>
                   ))}
                 </div>
               </div>
+
+              {config.provider !== 'auto' && (
+                <div className="space-y-1.5 rounded-lg border border-border bg-muted/40 p-3">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs text-muted-foreground">API Key Propia</Label>
+                    {ownKeysCount > 0 && !ownApiKeysEdited && (
+                      <span className="text-[11px] text-primary">
+                        {ownKeysCount} key{ownKeysCount > 1 ? 's' : ''} con rotación
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">
+                    Si no configuras ninguna, se usará la clave de Settings → IA. Pega varias
+                    separadas por coma para rotación automática.
+                  </p>
+                  <div className="flex gap-2">
+                    <Input
+                      type="password"
+                      value={ownApiKeysInput}
+                      onChange={(e) => {
+                        setOwnApiKeysInput(e.target.value);
+                        setOwnApiKeysEdited(true);
+                        setValidation(null);
+                      }}
+                      placeholder={ownKeysCount > 0 ? '•••• (reemplaza las guardadas)' : 'sk-..., sk-...'}
+                      className="flex-1 bg-background font-mono text-sm"
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={validating || !ownApiKeysInput.trim()}
+                      onClick={handleValidateKey}
+                      className="border-border text-foreground hover:bg-muted"
+                    >
+                      {validating ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                      Validar
+                    </Button>
+                  </div>
+                  {validation && (
+                    <p className={`text-[11px] ${validation.valid ? 'text-primary' : 'text-red-400'}`}>
+                      {validation.valid ? 'Key válida' : validation.error || 'Key inválida'}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div>
                 <Label className="text-xs text-muted-foreground">Nivel de inteligencia</Label>

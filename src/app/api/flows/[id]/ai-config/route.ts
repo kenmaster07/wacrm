@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getCurrentAccount, requireRole, toErrorResponse } from '@/lib/auth/account'
 import type { FewShotExample, FlowAiIntelligenceLevel, FlowAiProvider } from '@/lib/ai/flow-types'
+import { saveFlowApiKeys, countFlowApiKeys } from '@/lib/ai/flow-ai-keys'
 
 const CONFIG_COLUMNS =
   'id, flow_id, account_id, is_active, system_prompt, provider, model, intelligence_level, ' +
@@ -8,6 +9,11 @@ const CONFIG_COLUMNS =
   'negative_instructions, few_shot_examples, memory_window, vision_enabled, ' +
   'escalation_enabled, escalation_keywords, ai_hours_enabled, ai_hours_start, ai_hours_end, ' +
   'voice_enabled, voice_id'
+
+interface FlowAiConfigRow {
+  id: string
+  [key: string]: unknown
+}
 
 /**
  * GET /api/flows/[id]/ai-config
@@ -31,7 +37,7 @@ export async function GET(
       .maybeSingle()
     if (!flow) return NextResponse.json({ error: 'Flow not found' }, { status: 404 })
 
-    const { data, error } = await supabase
+    const { data: dataRaw, error } = await supabase
       .from('flow_ai_config')
       .select(CONFIG_COLUMNS)
       .eq('flow_id', flowId)
@@ -40,9 +46,15 @@ export async function GET(
       console.error('[flows/ai-config GET] fetch error:', error)
       return NextResponse.json({ error: 'Failed to load AI config' }, { status: 500 })
     }
+    const data = dataRaw as unknown as FlowAiConfigRow | null
 
     if (!data) return NextResponse.json({ configured: false })
-    return NextResponse.json({ configured: true, config: data })
+    // Viewer-role callers can't read flow_ai_api_keys (admin+ RLS) —
+    // the count silently comes back 0 for them, which is an
+    // acceptable UI degradation, not a security gap (the keys
+    // themselves are never returned to any role from this route).
+    const ownKeysCount = await countFlowApiKeys(supabase, data.id).catch(() => 0)
+    return NextResponse.json({ configured: true, config: data, own_keys_count: ownKeysCount })
   } catch (err) {
     return toErrorResponse(err)
   }
@@ -70,6 +82,9 @@ interface AiConfigPutBody {
   ai_hours_end?: string | null
   voice_enabled?: boolean
   voice_id?: string | null
+  /** Comma-separated raw keys — undefined leaves the pool untouched,
+   *  '' clears it, a non-empty string replaces the whole pool. */
+  own_api_keys?: string
 }
 
 const WRITABLE_FIELDS: (keyof AiConfigPutBody)[] = [
@@ -133,6 +148,9 @@ export async function PUT(
       .eq('flow_id', flowId)
       .maybeSingle()
 
+    let configId = existing?.id as string | undefined
+    let configData: Record<string, unknown> | null = null
+
     if (existing) {
       const { data, error } = await supabase
         .from('flow_ai_config')
@@ -144,19 +162,34 @@ export async function PUT(
         console.error('[flows/ai-config PUT] update error:', error)
         return NextResponse.json({ error: 'Failed to save AI config' }, { status: 500 })
       }
-      return NextResponse.json({ success: true, config: data })
+      configData = data as unknown as FlowAiConfigRow
+    } else {
+      const { data, error } = await supabase
+        .from('flow_ai_config')
+        .insert({ flow_id: flowId, account_id: accountId, ...patch })
+        .select(CONFIG_COLUMNS)
+        .single()
+      if (error) {
+        console.error('[flows/ai-config PUT] insert error:', error)
+        return NextResponse.json({ error: 'Failed to save AI config' }, { status: 500 })
+      }
+      const inserted = data as unknown as FlowAiConfigRow
+      configData = inserted
+      configId = inserted.id
     }
 
-    const { data, error } = await supabase
-      .from('flow_ai_config')
-      .insert({ flow_id: flowId, account_id: accountId, ...patch })
-      .select(CONFIG_COLUMNS)
-      .single()
-    if (error) {
-      console.error('[flows/ai-config PUT] insert error:', error)
-      return NextResponse.json({ error: 'Failed to save AI config' }, { status: 500 })
+    let ownKeysCount: number | undefined
+    if (body.own_api_keys !== undefined && configId) {
+      try {
+        const result = await saveFlowApiKeys(supabase, configId, accountId, body.own_api_keys)
+        ownKeysCount = result.count
+      } catch (err) {
+        console.error('[flows/ai-config PUT] key save error:', err)
+        return NextResponse.json({ error: 'Failed to save API keys' }, { status: 500 })
+      }
     }
-    return NextResponse.json({ success: true, config: data })
+
+    return NextResponse.json({ success: true, config: configData, own_keys_count: ownKeysCount })
   } catch (err) {
     return toErrorResponse(err)
   }

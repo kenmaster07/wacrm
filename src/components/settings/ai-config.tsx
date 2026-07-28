@@ -27,16 +27,22 @@ import {
 import { SettingsPanelHead } from './settings-panel-head';
 import { AiKnowledgeCard } from './ai-knowledge';
 import { AI_PROVIDER_DEFAULT_MODEL } from '@/lib/ai/defaults';
-import type { AiProvider } from '@/lib/ai/types';
+
+// This account-level panel only offers openai/anthropic — Gemini/Groq/
+// DeepSeek are selectable per-flow instead (Motor IA tab, migration
+// 038+040), each with its own rotation-pool key. `AiProvider` itself
+// (lib/ai/types.ts) is wider now that those 3 providers have working
+// adapters, so this file narrows locally to what its UI actually offers.
+type AccountAiProvider = 'openai' | 'anthropic';
 
 const MASKED_KEY = '••••••••••••••••';
 
-const PROVIDER_LABEL: Record<AiProvider, string> = {
+const PROVIDER_LABEL: Record<AccountAiProvider, string> = {
   openai: 'OpenAI',
   anthropic: 'Anthropic (Claude)',
 };
 
-const KEY_PLACEHOLDER: Record<AiProvider, string> = {
+const KEY_PLACEHOLDER: Record<AccountAiProvider, string> = {
   openai: 'sk-...',
   anthropic: 'sk-ant-...',
 };
@@ -51,7 +57,7 @@ export function AiConfig() {
   const [removing, setRemoving] = useState(false);
 
   const [configured, setConfigured] = useState(false);
-  const [provider, setProvider] = useState<AiProvider>('openai');
+  const [provider, setProvider] = useState<AccountAiProvider>('openai');
   const [model, setModel] = useState(AI_PROVIDER_DEFAULT_MODEL.openai);
   const [apiKey, setApiKey] = useState('');
   const [keyEdited, setKeyEdited] = useState(false);
@@ -110,7 +116,7 @@ export function AiConfig() {
 
   // Swap the model default when the provider changes, unless the user
   // typed a custom model.
-  const handleProviderChange = (next: AiProvider) => {
+  const handleProviderChange = (next: AccountAiProvider) => {
     setProvider(next);
     const isDefaultModel =
       model === AI_PROVIDER_DEFAULT_MODEL.openai ||
@@ -252,7 +258,7 @@ export function AiConfig() {
                 <Label>Proveedor</Label>
                 <Select
                   value={provider}
-                  onValueChange={(v) => handleProviderChange(v as AiProvider)}
+                  onValueChange={(v) => handleProviderChange(v as AccountAiProvider)}
                   disabled={disabled}
                 >
                   <SelectTrigger>
