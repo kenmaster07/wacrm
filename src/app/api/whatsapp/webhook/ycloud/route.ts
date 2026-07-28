@@ -9,6 +9,7 @@ import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
+import { dispatchCampaignSmartReply } from '@/lib/campaigns/smart-reply'
 
 /**
  * YCloud webhook — separate endpoint from the Meta webhook
@@ -328,6 +329,17 @@ async function processInboundMessage(
       conversationId,
       contactId,
       configOwnerUserId: config.user_id,
+    })
+  }
+
+  if (!flowConsumed && inboundText.trim()) {
+    await dispatchCampaignSmartReply({
+      db,
+      accountId: config.account_id,
+      contactId,
+      conversationId,
+      messageText: inboundText,
+      triggeredByUserId: config.user_id,
     })
   }
 

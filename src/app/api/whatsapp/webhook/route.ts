@@ -13,6 +13,7 @@ import { analyzePaymentProofImage } from '@/lib/ai/payment-proof'
 import { transcribeAudio } from '@/lib/ai/audio-transcription'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
+import { dispatchCampaignSmartReply } from '@/lib/campaigns/smart-reply'
 import {
   handleTemplateWebhookChange,
   isTemplateWebhookField,
@@ -959,6 +960,22 @@ async function processMessage(
       conversationId: conversation.id,
       contactId: contactRecord.id,
       configOwnerUserId,
+    })
+  }
+
+  // Smart Campaign "Respuesta Inteligente" (Video 08 Step 5) — a
+  // keyword reply to a recent campaign send fires that campaign's
+  // configured flow. Same gating as automations: only when no flow
+  // already consumed the message, so a campaign reply never
+  // double-fires against an unrelated flow's own keyword trigger.
+  if (!flowConsumed && !interactiveReplyId && inboundText.trim()) {
+    await dispatchCampaignSmartReply({
+      db: supabaseAdmin(),
+      accountId,
+      contactId: contactRecord.id,
+      conversationId: conversation.id,
+      messageText: inboundText,
+      triggeredByUserId: configOwnerUserId,
     })
   }
 

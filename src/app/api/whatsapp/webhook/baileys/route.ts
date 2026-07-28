@@ -7,6 +7,7 @@ import { runAutomationsForTrigger } from '@/lib/automations/engine'
 import { dispatchInboundToFlows } from '@/lib/flows/engine'
 import { dispatchInboundToAiReply } from '@/lib/ai/auto-reply'
 import { dispatchWebhookEvent } from '@/lib/webhooks/deliver'
+import { dispatchCampaignSmartReply } from '@/lib/campaigns/smart-reply'
 
 export const maxDuration = 60
 
@@ -200,6 +201,17 @@ async function processInboundMessage(body: BaileysInboundBody) {
       conversationId,
       contactId,
       configOwnerUserId: config.user_id,
+    })
+  }
+
+  if (!flowConsumed && inboundText.trim()) {
+    await dispatchCampaignSmartReply({
+      db,
+      accountId: config.account_id,
+      contactId,
+      conversationId,
+      messageText: inboundText,
+      triggeredByUserId: config.user_id,
     })
   }
 
