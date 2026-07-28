@@ -50,3 +50,9 @@ export function mondayIndex(d: Date): number {
 }
 
 export const DOW_SHORT_MON_FIRST = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const
+
+/** Local hour-of-day, 0-23. */
+export function localHour(d: Date | string): number {
+  const date = typeof d === 'string' ? new Date(d) : d
+  return date.getHours()
+}

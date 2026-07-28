@@ -65,3 +65,18 @@ export interface ActivityItem {
   /** Optional deep-link for the whole row (not all items have a target). */
   href?: string
 }
+
+/** Message volume by local hour-of-day (0-23), summed over the
+ *  lookback window — "at what time do customers actually write in". */
+export interface HourlyDistributionPoint {
+  hour: number
+  count: number
+}
+
+/** "Resumen del periodo" — Video 1's summary panel alongside the main
+ *  chart. */
+export interface PeriodSummary {
+  newContacts: number
+  interactions: number
+  dailyAverage: number
+}

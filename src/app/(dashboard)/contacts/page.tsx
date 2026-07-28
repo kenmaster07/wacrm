@@ -544,6 +544,9 @@ export default function ContactsPage() {
               <TableHead className="text-muted-foreground">Teléfono</TableHead>
               <TableHead className="text-muted-foreground hidden md:table-cell">Correo</TableHead>
               <TableHead className="text-muted-foreground hidden lg:table-cell">Empresa</TableHead>
+              <TableHead className="text-muted-foreground hidden lg:table-cell" title="Puntaje heurístico 0-100 basado en mensajes, recencia, negocios y etiquetas">
+                Score
+              </TableHead>
               <TableHead className="text-muted-foreground hidden md:table-cell">Etiquetas</TableHead>
               <TableHead className="text-muted-foreground hidden lg:table-cell">Creado</TableHead>
               <TableHead className="text-muted-foreground w-12" />
@@ -552,7 +555,7 @@ export default function ContactsPage() {
           <TableBody>
             {loading ? (
               <TableRow className="border-border">
-                <TableCell colSpan={8} className="text-center py-12">
+                <TableCell colSpan={9} className="text-center py-12">
                   <div className="flex flex-col items-center gap-2">
                     <Loader2 className="size-6 animate-spin text-primary" />
                     <p className="text-sm text-muted-foreground">Cargando contactos...</p>
@@ -561,7 +564,7 @@ export default function ContactsPage() {
               </TableRow>
             ) : contacts.length === 0 ? (
               <TableRow className="border-border">
-                <TableCell colSpan={8} className="text-center py-12">
+                <TableCell colSpan={9} className="text-center py-12">
                   <div className="flex flex-col items-center gap-2">
                     <Users className="size-8 text-muted-foreground" />
                     <p className="text-sm text-muted-foreground">
@@ -610,6 +613,9 @@ export default function ContactsPage() {
                   </TableCell>
                   <TableCell className="text-muted-foreground hidden lg:table-cell text-sm">
                     {contact.company || <span className="text-muted-foreground">-</span>}
+                  </TableCell>
+                  <TableCell className="hidden lg:table-cell">
+                    <ScoreBadge score={contact.lead_score ?? 0} />
                   </TableCell>
                   <TableCell className="hidden md:table-cell">
                     <div className="flex flex-wrap gap-1">
@@ -833,4 +839,9 @@ export default function ContactsPage() {
       </Dialog>
     </div>
   );
+}
+
+function ScoreBadge({ score }: { score: number }) {
+  const color = score >= 70 ? 'text-primary' : score >= 40 ? 'text-amber-500' : 'text-muted-foreground';
+  return <span className={`text-sm font-medium ${color}`}>{score}</span>;
 }

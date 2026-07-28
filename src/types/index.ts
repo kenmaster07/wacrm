@@ -103,6 +103,10 @@ export interface Contact {
   /** Hydrated by queries that embed `contact_tags(tags(*))` (e.g. the
    *  Inbox conversation list, for tag filtering). Absent otherwise. */
   tags?: Tag[];
+  /** 0-100 heuristic (migration 043) — see src/lib/contacts/score.ts.
+   *  Recomputed periodically via /api/contacts/score-cron, not live. */
+  lead_score?: number;
+  opted_out?: boolean;
 }
 
 export interface Tag {

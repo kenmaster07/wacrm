@@ -4,13 +4,16 @@ import {
   DOW_SHORT_MON_FIRST,
   lastNDayKeys,
   localDayKey,
+  localHour,
   mondayIndex,
   startOfLocalDay,
 } from './date-utils'
 import type {
   ActivityItem,
   ConversationsSeriesPoint,
+  HourlyDistributionPoint,
   MetricsBundle,
+  PeriodSummary,
   PipelineDonutData,
   PipelineStageSlice,
   ResponseTimeBucket,
@@ -395,4 +398,45 @@ export async function loadActivity(db: DB, limit = 20): Promise<ActivityItem[]> 
   return items
     .sort((a, b) => (a.at > b.at ? -1 : a.at < b.at ? 1 : 0))
     .slice(0, limit)
+}
+
+// --- 6. Hourly distribution ---------------------------------------------
+
+/** Customer message volume by local hour-of-day, summed over the last
+ *  `days` days — "when do people actually write in". */
+export async function loadHourlyDistribution(
+  db: DB,
+  days = 7,
+): Promise<HourlyDistributionPoint[]> {
+  const start = daysAgoStart(days - 1).toISOString()
+  const { data, error } = await db
+    .from('messages')
+    .select('created_at')
+    .eq('sender_type', 'customer')
+    .gte('created_at', start)
+  if (error) throw error
+
+  const buckets = new Array(24).fill(0)
+  for (const row of (data ?? []) as { created_at: string }[]) {
+    buckets[localHour(row.created_at)] += 1
+  }
+  return buckets.map((count, hour) => ({ hour, count }))
+}
+
+// --- 7. Period summary ----------------------------------------------------
+
+/** "Resumen del período" — new contacts, total interactions (inbound +
+ *  outbound messages), and the daily average over the window. */
+export async function loadPeriodSummary(db: DB, days = 7): Promise<PeriodSummary> {
+  const start = daysAgoStart(days - 1).toISOString()
+  const [contactsRes, messagesRes] = await Promise.all([
+    db.from('contacts').select('id', { count: 'exact', head: true }).gte('created_at', start),
+    db.from('messages').select('id', { count: 'exact', head: true }).gte('created_at', start),
+  ])
+  const interactions = messagesRes.count ?? 0
+  return {
+    newContacts: contactsRes.count ?? 0,
+    interactions,
+    dailyAverage: Math.round((interactions / days) * 10) / 10,
+  }
 }

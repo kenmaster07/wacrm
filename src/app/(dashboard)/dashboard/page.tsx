@@ -14,14 +14,18 @@ import {
 import {
   loadActivity,
   loadConversationsSeries,
+  loadHourlyDistribution,
   loadMetrics,
+  loadPeriodSummary,
   loadPipelineDonut,
   loadResponseTime,
 } from '@/lib/dashboard/queries'
 import type {
   ActivityItem,
   ConversationsSeriesPoint,
+  HourlyDistributionPoint,
   MetricsBundle,
+  PeriodSummary,
   PipelineDonutData,
   ResponseTimeSummary,
 } from '@/lib/dashboard/types'
@@ -33,6 +37,8 @@ import { ConversationsChart } from '@/components/dashboard/conversations-chart'
 import { PipelineDonut } from '@/components/dashboard/pipeline-donut'
 import { ResponseTimeChart } from '@/components/dashboard/response-time-chart'
 import { ActivityFeed } from '@/components/dashboard/activity-feed'
+import { HourlyDistributionChart } from '@/components/dashboard/hourly-distribution-chart'
+import { PeriodSummaryPanel } from '@/components/dashboard/period-summary-panel'
 
 type RangeDays = 7 | 30 | 90
 
@@ -60,6 +66,12 @@ export default function DashboardPage() {
 
   const [activity, setActivity] = useState<ActivityItem[] | null>(null)
   const [activityLoading, setActivityLoading] = useState(true)
+
+  const [hourly, setHourly] = useState<HourlyDistributionPoint[] | null>(null)
+  const [hourlyLoading, setHourlyLoading] = useState(true)
+
+  const [periodSummary, setPeriodSummary] = useState<PeriodSummary | null>(null)
+  const [periodSummaryLoading, setPeriodSummaryLoading] = useState(true)
 
   const loadAll = useCallback(() => {
     const db = createClient()
@@ -94,6 +106,16 @@ export default function DashboardPage() {
       .then((a) => setActivity(a))
       .catch((err) => console.error('[dashboard] activity failed:', err))
       .finally(() => setActivityLoading(false))
+
+    void loadHourlyDistribution(db, 7)
+      .then((h) => setHourly(h))
+      .catch((err) => console.error('[dashboard] hourly distribution failed:', err))
+      .finally(() => setHourlyLoading(false))
+
+    void loadPeriodSummary(db, 7)
+      .then((p) => setPeriodSummary(p))
+      .catch((err) => console.error('[dashboard] period summary failed:', err))
+      .finally(() => setPeriodSummaryLoading(false))
   }, [])
 
   useEffect(() => {
@@ -204,6 +226,16 @@ export default function DashboardPage() {
             loading={pipelineLoading}
             currency={defaultCurrency}
           />
+        </div>
+      </div>
+
+      {/* Period summary + hourly distribution */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+        <div className="h-full lg:col-span-2">
+          <PeriodSummaryPanel data={periodSummary} loading={periodSummaryLoading} days={7} />
+        </div>
+        <div className="h-full lg:col-span-3">
+          <HourlyDistributionChart data={hourly} loading={hourlyLoading} />
         </div>
       </div>
 
