@@ -12,6 +12,9 @@ interface UpsertCommerceDealArgs {
   notes?: string | null;
   status: 'open' | 'won';
   tagName: string;
+  /** Video 5's 3 sales-report categories — carried onto the deal so
+   *  pipeline-level reporting can group by it too. */
+  paymentType?: 'normal' | 'upsell' | 'remarketing';
 }
 
 export async function upsertCommerceDeal({
@@ -26,6 +29,7 @@ export async function upsertCommerceDeal({
   notes,
   status,
   tagName,
+  paymentType,
 }: UpsertCommerceDealArgs): Promise<string | null> {
   if (!contactId) return null;
 
@@ -49,6 +53,7 @@ export async function upsertCommerceDeal({
     currency: currency || 'USD',
     notes,
     status,
+    payment_type: paymentType ?? null,
     updated_at: new Date().toISOString(),
   };
 

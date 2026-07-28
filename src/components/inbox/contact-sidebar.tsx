@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { format } from "date-fns";
 import { toast } from "sonner";
+import { RegisterPaymentModal } from "@/components/payments/register-payment-modal";
 
 interface ContactSidebarProps {
   contact: Contact | null;
@@ -67,6 +68,9 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
   const [triggering, setTriggering] = useState(false);
   const [quickReplies, setQuickReplies] = useState<QuickReply[]>([]);
   const [sendingReplyId, setSendingReplyId] = useState<string | null>(null);
+
+  // "Registrar Pago" modal (Video 5).
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
 
   const fetchContactData = useCallback(async () => {
     if (!contact) return;
@@ -465,9 +469,17 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
 
           {/* Active Deals */}
           <div>
-            <div className="flex items-center gap-2 px-1 text-xs font-medium uppercase tracking-wider text-muted-foreground">
-              <DollarSign className="h-3 w-3" />
-              Negocios activos
+            <div className="flex items-center justify-between px-1">
+              <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                <DollarSign className="h-3 w-3" />
+                Negocios activos
+              </div>
+              <button
+                onClick={() => setPaymentModalOpen(true)}
+                className="text-[11px] font-medium text-primary hover:underline"
+              >
+                Registrar pago
+              </button>
             </div>
             <div className="mt-2 space-y-2">
               {deals.length === 0 ? (
@@ -551,6 +563,14 @@ export function ContactSidebar({ contact }: ContactSidebarProps) {
           </div>
         </div>
       </ScrollArea>
+
+      <RegisterPaymentModal
+        open={paymentModalOpen}
+        onOpenChange={setPaymentModalOpen}
+        contactId={contact.id}
+        contactLabel={displayName}
+        onRegistered={fetchContactData}
+      />
     </div>
   );
 }

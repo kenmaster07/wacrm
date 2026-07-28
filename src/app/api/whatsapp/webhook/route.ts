@@ -484,7 +484,15 @@ async function maybeAnalyzePaymentProof({
       image: buffer,
       mimeType: contentType || mediaInfo.mimeType,
     })
-    if (!result?.isPaymentProof || result.confidence < 0.65) return
+    if (!result?.isPaymentProof) return
+
+    // Below-threshold detections used to be silently dropped — now
+    // stored as 'rejected' so the "Comprobantes de Pago" panel can
+    // show a failed OCR attempt (matching the video's own APROBADO/
+    // RECHAZADO states) instead of the customer's payment vanishing
+    // with no trace for the agent to investigate.
+    const approved = result.confidence >= 0.65
+    const approvalStatus: 'approved' | 'rejected' = approved ? 'approved' : 'rejected'
 
     let flowId: string | null = null
     if (flowRunId) {
@@ -506,6 +514,8 @@ async function maybeAnalyzePaymentProof({
       source: 'ai_vision',
       confidence: result.confidence,
       summary: result.summary,
+      payment_type: 'normal',
+      approval_status: approvalStatus,
       payload: {
         amount: result.amount,
         currency: result.currency,
@@ -517,6 +527,8 @@ async function maybeAnalyzePaymentProof({
         whatsapp_message_id: message.id,
       },
     })
+
+    if (!approved) return
 
     await upsertCommerceDeal({
       db: supabaseAdmin(),
@@ -530,6 +542,7 @@ async function maybeAnalyzePaymentProof({
       notes: result.summary,
       status: 'won',
       tagName: 'Pago recibido',
+      paymentType: 'normal',
     })
 
     if (flowRunId) {
