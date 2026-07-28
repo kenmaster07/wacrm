@@ -31,6 +31,7 @@ import {
   ycloudSendText,
   ycloudSendMedia,
 } from '@/lib/whatsapp/ycloud-api';
+import { baileysSendMessage, type BaileysMediaKind } from '@/lib/whatsapp/baileys-api';
 import { decrypt, encrypt, isLegacyFormat } from '@/lib/whatsapp/encryption';
 import { supabaseAdmin } from '@/lib/flows/admin-client';
 import {
@@ -324,7 +325,33 @@ export async function sendMessageToConversation(
     );
   }
 
+  // Baileys QR (unofficial coexistence): the account's WhatsApp session
+  // lives in the companion service, not here — `attempt()` below just
+  // proxies the send over HTTP using the per-account service token
+  // minted at session-start time (stored in `access_token`, decrypted
+  // above like every other provider's credential).
+  const isBaileysQr = config.provider === 'baileys_qr';
+  if (isBaileysQr && messageType === 'template') {
+    throw new SendMessageError(
+      'bad_request',
+      'WhatsApp templates require the Cloud API — not available over the unofficial QR connection.',
+      400,
+    );
+  }
+
   const attempt = async (phone: string): Promise<string> => {
+    if (isBaileysQr) {
+      const result = await baileysSendMessage({
+        accountId,
+        accessToken,
+        to: phone,
+        text: isMediaKind ? undefined : contentText || undefined,
+        mediaKind: isMediaKind ? (messageType as BaileysMediaKind) : undefined,
+        mediaUrl: isMediaKind ? mediaUrl || undefined : undefined,
+        caption: isMediaKind ? contentText || undefined : undefined,
+      });
+      return result.messageId;
+    }
     if (isYCloud) {
       if (isMediaKind) {
         const result = await ycloudSendMedia({

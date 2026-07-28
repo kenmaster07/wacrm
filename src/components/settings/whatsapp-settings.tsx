@@ -7,14 +7,16 @@ import { useAuth } from '@/hooks/use-auth';
 import { cn } from '@/lib/utils';
 import { WhatsAppConfig } from './whatsapp-config';
 import { YCloudConfig } from './ycloud-config';
+import { BaileysQrConfig } from './baileys-qr-config';
 
-type Provider = 'meta' | 'ycloud';
+type Provider = 'meta' | 'ycloud' | 'baileys_qr';
 
 /**
- * WhatsApp settings shell: a provider toggle over the two connection
- * panels. Meta (Cloud API, the original flow) and YCloud (a BSP that
- * supports coexistence) are mutually exclusive per account, so we show
- * one at a time and default to whichever the account already saved.
+ * WhatsApp settings shell: a provider toggle over the three connection
+ * panels. Meta (Cloud API, the original flow), YCloud (a BSP that
+ * supports coexistence), and the unofficial Baileys QR link are
+ * mutually exclusive per account, so we show one at a time and default
+ * to whichever the account already saved.
  */
 export function WhatsAppSettings() {
   const supabase = createClient();
@@ -31,9 +33,11 @@ export function WhatsAppSettings() {
         .eq('account_id', accountId)
         .maybeSingle();
       if (cancelled) return;
-      // Only auto-switch to YCloud; never force back to Meta so a user
-      // mid-configuration on one tab isn't yanked away.
-      if (data?.provider === 'ycloud') setProvider('ycloud');
+      // Only auto-switch away from the default; never force back to
+      // Meta so a user mid-configuration on one tab isn't yanked away.
+      if (data?.provider === 'ycloud' || data?.provider === 'baileys_qr') {
+        setProvider(data.provider);
+      }
     })();
     return () => {
       cancelled = true;
@@ -43,6 +47,7 @@ export function WhatsAppSettings() {
   const tabs: { id: Provider; label: string }[] = [
     { id: 'meta', label: 'Meta Cloud API' },
     { id: 'ycloud', label: 'YCloud (coexistencia)' },
+    { id: 'baileys_qr', label: 'QR (no oficial)' },
   ];
 
   return (
@@ -70,7 +75,13 @@ export function WhatsAppSettings() {
         ))}
       </div>
 
-      {provider === 'ycloud' ? <YCloudConfig /> : <WhatsAppConfig />}
+      {provider === 'ycloud' ? (
+        <YCloudConfig />
+      ) : provider === 'baileys_qr' ? (
+        <BaileysQrConfig />
+      ) : (
+        <WhatsAppConfig />
+      )}
     </div>
   );
 }

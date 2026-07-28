@@ -1,0 +1,21 @@
+{
+  "name": "wacrm-baileys-qr-service",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Standalone always-on companion service that holds the unofficial WhatsApp multi-device (Baileys) socket for wacrm's baileys_qr provider. Runs separately from wacrm's own Cloudflare-deployed Next.js app.",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "^6.7.9",
+    "express": "^4.19.2",
+    "pino": "^9.3.2",
+    "qrcode": "^1.5.4"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
