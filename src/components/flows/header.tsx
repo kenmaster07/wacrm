@@ -23,6 +23,7 @@
  */
 
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import {
   ArrowLeft,
   CircleDot,
@@ -31,12 +32,14 @@ import {
   PauseCircle,
   PlayCircle,
   Save,
+  Sparkles,
   Trash2,
   Workflow,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { FlowAiConfigPanel } from "./ai-config-panel";
 import {
   useFlowEditor,
   type BuilderState,
@@ -56,6 +59,7 @@ export function EditorHeader() {
     setStatus,
     deleteFlow,
   } = useFlowEditor();
+  const [aiConfigOpen, setAiConfigOpen] = useState(false);
 
   return (
     <div className="flex flex-col gap-1.5 px-6 pt-5">
@@ -105,6 +109,10 @@ export function EditorHeader() {
             <span className="ml-0.5 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
               {flow.execution_count}
             </span>
+          </Button>
+          <Button variant="ghost" size="sm" onClick={() => setAiConfigOpen(true)}>
+            <Sparkles className="h-3.5 w-3.5" />
+            Configuración IA
           </Button>
           <Button
             variant="ghost"
@@ -170,6 +178,8 @@ export function EditorHeader() {
         aria-label="Descripción del flujo"
         className="w-full max-w-[78ch] rounded-md border border-transparent bg-transparent px-2 py-1 text-[13px] text-muted-foreground outline-none transition-colors placeholder:text-muted-foreground/60 hover:bg-muted/50 focus:border-primary focus:bg-transparent focus:text-foreground"
       />
+
+      <FlowAiConfigPanel open={aiConfigOpen} onOpenChange={setAiConfigOpen} flowId={flow.id} />
     </div>
   );
 }

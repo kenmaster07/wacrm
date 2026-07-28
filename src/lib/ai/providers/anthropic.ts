@@ -38,7 +38,7 @@ function normalizeForAnthropic(messages: ChatMessage[]): ChatMessage[] {
  * `generateReply`).
  */
 export async function generateAnthropic(args: ProviderArgs): Promise<string> {
-  const { apiKey, model, systemPrompt, messages, timeoutMs } = args
+  const { apiKey, model, systemPrompt, messages, timeoutMs, temperature, maxTokens } = args
 
   let res: Response
   try {
@@ -52,8 +52,9 @@ export async function generateAnthropic(args: ProviderArgs): Promise<string> {
       body: JSON.stringify({
         model,
         system: systemPrompt,
-        max_tokens: MAX_OUTPUT_TOKENS,
+        max_tokens: maxTokens ?? MAX_OUTPUT_TOKENS,
         messages: normalizeForAnthropic(messages),
+        ...(temperature !== undefined ? { temperature } : {}),
       }),
       signal: AbortSignal.timeout(timeoutMs),
     })

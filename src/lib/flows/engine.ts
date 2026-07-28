@@ -40,6 +40,7 @@ import {
   engineSendText,
 } from "./meta-send";
 import { decideFallback, resolveFallbackPolicy } from "./fallback";
+import { dispatchFlowAiReply } from "@/lib/ai/flow-reply";
 import { upsertCommerceDeal } from "@/lib/commerce/sales";
 import {
   type CollectInputNodeConfig,
@@ -1216,6 +1217,42 @@ async function handleReplyForActiveRun(
       flow_run_id: run.id,
       outcome: outcome.outcome,
     };
+  }
+
+  // AI fallback (ChatPro Video 3 "IA activa en este flujo") — before
+  // applying the rigid reprompt/handoff policy, give the flow's AI
+  // config (if any, and active) a chance to answer what the graph
+  // didn't expect. Text only; an unmatched button/list tap isn't
+  // something the AI can usefully reinterpret.
+  if (message.kind === "text" && run.contact_id && run.conversation_id) {
+    const aiOutcome = await dispatchFlowAiReply({
+      accountId: run.account_id,
+      flowId: run.flow_id,
+      conversationId: run.conversation_id,
+      contactId: run.contact_id,
+      configOwnerUserId: run.user_id,
+    });
+    if (aiOutcome === "replied") {
+      if (run.reprompt_count !== 0) {
+        await db.from("flow_runs").update({ reprompt_count: 0 }).eq("id", run.id);
+      }
+      await logEvent(db, run.id, "message_sent", run.current_node_key, {
+        node_type: "ai_fallback_reply",
+      });
+      return { consumed: true, flow_run_id: run.id, outcome: "ai_replied" };
+    }
+    if (aiOutcome === "handoff") {
+      await db
+        .from("conversations")
+        .update({ status: "pending", updated_at: new Date().toISOString() })
+        .eq("id", run.conversation_id);
+      await logEvent(db, run.id, "handoff", run.current_node_key, {
+        reason: "ai_escalation_keyword",
+      });
+      await endRun(db, run.id, "handed_off", "ai_escalation_keyword");
+      return { consumed: true, flow_run_id: run.id, outcome: "handed_off" };
+    }
+    // 'skip' → fall through to the existing reprompt/handoff policy.
   }
 
   // No match → fallback. Apply the policy.

@@ -9,6 +9,10 @@ export interface GenerateArgs {
   systemPrompt: string
   /** Recent conversation turns, oldest first. */
   messages: ChatMessage[]
+  /** Flow-scoped "Motor IA" overrides — omitted by account-level
+   *  draft/auto-reply callers, which keep using provider defaults. */
+  temperature?: number
+  maxTokens?: number
 }
 
 /**
@@ -17,7 +21,7 @@ export interface GenerateArgs {
  * of the raw text. Throws `AiError` on any provider/network failure.
  */
 export async function generateReply(args: GenerateArgs): Promise<GenerateResult> {
-  const { config, systemPrompt, messages } = args
+  const { config, systemPrompt, messages, temperature, maxTokens } = args
   const timeoutMs = aiRequestTimeoutMs()
   const providerArgs = {
     apiKey: config.apiKey,
@@ -25,6 +29,8 @@ export async function generateReply(args: GenerateArgs): Promise<GenerateResult>
     systemPrompt,
     messages,
     timeoutMs,
+    temperature,
+    maxTokens,
   }
 
   let raw: string

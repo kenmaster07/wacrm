@@ -10,6 +10,11 @@ export interface ProviderArgs {
   systemPrompt: string
   messages: ChatMessage[]
   timeoutMs: number
+  /** 0-1. Omitted → provider default. Only the flow-scoped "Motor IA"
+   *  tab sets this today; account-level draft/auto-reply never pass it. */
+  temperature?: number
+  /** Omitted → MAX_OUTPUT_TOKENS. */
+  maxTokens?: number
 }
 
 /** Map a fetch rejection (timeout / DNS / offline) to a typed AiError. */
